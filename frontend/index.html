@@ -1,0 +1,36 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NODE Score</title>
+<style>
+*{box-sizing:border-box}body{background:#edf1ee;color:#193631;margin:auto;max-width:1080px;padding:4vw;font:16px/1.6 system-ui}
+section{background:white;padding:18px;margin:14px 0;border-radius:14px}h1,h2{letter-spacing:-1px;margin:0 0 12px;overflow-wrap:anywhere}
+button,a,input,select{max-width:100%;padding:10px;border:1px solid #baccc7;border-radius:8px;font:inherit;margin:3px;min-height:44px}
+button,a{background:#134f48;color:white;cursor:pointer;text-decoration:none;display:inline-block;overflow-wrap:anywhere}
+button:hover{background:#256b61}audio{width:100%}iframe{width:100%;height:60vh;border:1px solid #ddd;margin-top:15px}
+#list button{background:#e1efe8;color:#174843}#msg{color:#8c3d17;overflow-wrap:anywhere}input[type=number]{width:85px}
+</style>
+<h1>NODE Score</h1>
+<section><form id="upload"><input required name="file" type="file" accept=".wav,.mp3,.flac,.mp4"><button>업로드 및 분석</button></form>
+<small>최대 100 MB · 5분 · CPU 분석 · 같은 파일은 저장본을 엽니다.</small><div id="list"></div></section>
+<p id="msg" role="status"></p>
+<main hidden id="studio"><section><h2 id="title"></h2>
+원음 (모노)<audio controls id="mix"></audio>
+저역 · 약 200 Hz 이하<audio controls id="low"></audio>
+고역 · 약 200 Hz 이상<audio controls id="high"></audio>
+<small>두 대역은 주파수로 나눈 소리입니다.</small><div id="stems"></div></section>
+<section><h2>합주 악보</h2>
+<p>첫 마디의 시작 시간과 템포를 맞춰 주세요. ?는 코드 미확인 구간입니다.</p>
+<label><input type="checkbox" id="useAI" checked> 악기 분리 및 한국어 가사 인식</label>
+<p>기타는 별도 분리해 채보합니다. 피아노는 양손 편곡입니다. 분리를 끄면 기타에는 코드만 표시됩니다.</p>
+<label><input type="checkbox" id="extended" checked> 차용화음 · 세컨더리 도미넌트 · 대리 도미넌트 분석</label>
+<label>조성 <select id="keyId"><option value="">자동 추정</option></select></label>
+<p id="measurement" role="status"></p>
+<label>BPM <input id="tempo" type="number" min="30" max="240" value="120"></label>
+<label>박자 <input id="beats" type="number" min="2" max="6" value="4">/4</label>
+<label>시작(초) <input id="offset" type="number" min="0" step="0.01" value="0"></label>
+<button id="generate">악보 5종 생성</button>
+<div id="variants"></div><p id="description"></p>
+<a id="pdf" download="score.pdf">저장본 PDF 다운로드</a>
+<iframe sandbox title="저장 악보" id="preview"></iframe>
+<div id="editor"></div></section></main>
+<script src="/frontend/edit.js"></script><script src="/frontend/main.js"></script></html>
+

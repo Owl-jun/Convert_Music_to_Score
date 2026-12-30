@@ -1,0 +1,11 @@
+.venv/
+data/
+models/
+.env
+__pycache__/
+node_modules/
+
+*.mp4
+*.mp3
+*.wav
+*.flac
