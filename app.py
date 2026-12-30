@@ -4,7 +4,7 @@ from pathlib import Path
 import hashlib,json,shutil,uuid
 import re
 from flask import Flask,request,send_file,abort
-from backend import audio,notation,sheets,tempo,stems,guitar
+from backend import audio,notation,sheets,tempo,stems,guitar,beat_origin
 
 app=Flask(__name__,static_folder='frontend')
 app.config.update(MAX_CONTENT_LENGTH=100*1024**2,TRUSTED_HOSTS=['localhost','127.0.0.1'])
@@ -36,6 +36,7 @@ def analyze(d,experiment=None):
         audio.save(d/'mix.wav',mix)
         if not stage('tempo'): return
         bpm=tempo.estimate(mix)
+        origin=beat_origin.estimate(mix,bpm)
         if not stage('split'): return
         raw=[]
         for i,band in enumerate(audio.separate(mix)):
@@ -59,7 +60,9 @@ def analyze(d,experiment=None):
                 validate(variant)
                 notation.musicxml(variant)
             extra=dict(keyboard=info,variants=variants)
-        stage('ready',score=audio.score(raw,bpm or 120),detectedBpm=bpm,**extra)
+        offset=origin['offset'] if origin['autoApply'] and not experiment else 0
+        score=dict(audio.score(raw,bpm or 120,offset=offset),offset=offset)
+        stage('ready',score=score,detectedBpm=bpm,detectedStart=origin,**extra)
     except Exception as exc:
         stage('failed',error=str(exc) or type(exc).__name__)
     finally:
@@ -122,9 +125,11 @@ def enqueue(filename,blob,experiment=None):
 
 def measure_existing(d):
     try:
-        bpm=tempo.estimate(audio.decode(d/'mix.wav'))
+        mix=audio.decode(d/'mix.wav')
+        bpm=tempo.estimate(mix)
+        origin=beat_origin.estimate(mix,bpm)
         with lock:
-            write(d,dict(read(d),detectedBpm=bpm))
+            write(d,dict(read(d),detectedBpm=bpm,detectedStart=origin))
     except Exception:
         app.logger.exception('Tempo estimation failed')
         with lock:
@@ -152,9 +157,15 @@ def pulse(uid):
         if s['status']!='ready' or d.name in active: abort(409)
         source='drums.wav' if (d/'drums.wav').is_file() else 'mix.wav'
         x=stems.read_wave(d/source)
+        mix=stems.read_wave(d/'mix.wav')
+        tracks={k:stems.read_wave(d/(k+'.wav')) for k in ('bass','other','drums','vocals') if (d/(k+'.wav')).is_file()}
     bpm=s.get('detectedBpm') or tempo.estimate(x)
+    origin=beat_origin.estimate(mix,bpm,tracks)
     hits=sheets.drumtrack.raw_hits(x)
-    return dict(source=source,candidates=tempo.alternatives(bpm,hits))
+    candidates=tempo.alternatives(bpm,hits)
+    for c in candidates:
+        c['startOffset']=beat_origin.phase_origin(c['offset'],c['bpm'],origin['firstSignal'])
+    return dict(source=source,candidates=candidates,origin=origin)
 
 
 def generate(d,bpm,meter,offset,use_ai,key_id,extended,bass_engine='legacy'):
@@ -196,7 +207,7 @@ def create_sheets(uid):
     key_id=q.get('keyId')
     if key_id is not None and (type(key_id)!=int or not 0<=key_id<24): abort(400)
     use_ai=q.get('useAI',False) is True
-    engine=q.get('bassEngine','legacy')
+    engine=q.get('bassEngine','performance' if use_ai else 'legacy')
     if engine not in ('legacy','performance') or (engine=='performance' and not use_ai): abort(400)
     if use_ai and not (stems.MODEL.is_file() and (stems.ASR/'model.bin').is_file() and guitar.WEIGHTS.is_file() and guitar.PITCH.is_file()):
         return {'error':'분리·가사 모델이 없습니다. scripts/install-ai.ps1을 실행하세요.'},400

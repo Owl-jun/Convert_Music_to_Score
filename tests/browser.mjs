@@ -50,7 +50,9 @@ try{
   const chunks=[]
   for await (const chunk of await pdf.createReadStream())chunks.push(chunk)
   assert.equal(Buffer.concat(chunks).subarray(0,5).toString(),'%PDF-')
+  assert.equal(await page.locator('#bassEngine').inputValue(),'performance')
   await page.locator('#useAI').uncheck()
+  assert.equal(await page.locator('#bassEngine').inputValue(),'legacy')
   await page.locator('#keyId').selectOption('4')
   await tap('악보 5종 생성')
   await tap('멜로디 + 코드')

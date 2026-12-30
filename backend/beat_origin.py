@@ -41,3 +41,11 @@ def estimate(x,bpm=None,tracks=None,rate=RATE):
                 leadInSeconds=lead,leadInBeats=beats,method='audible-entry',
                 reviewRequired=True,downbeatVerified=False,
                 autoApply=first is not None and first>=.10)
+
+
+def phase_origin(phase,bpm,entry):
+    """Lift modulo-beat phase to the earliest audible region, not time zero."""
+    if phase is None or bpm is None or entry is None: return None
+    period=60/bpm
+    candidate=phase+round((entry-phase)/period)*period
+    return round(max(0.,candidate),3) if abs(candidate-entry)<=min(.12,period*.35) else None

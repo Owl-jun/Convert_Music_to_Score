@@ -126,6 +126,11 @@ async function openProject(id){
   $('beats').value=base.meter;$('offset').value=base.offset||0
   $('measurement').textContent=auto?'자동 측정 · '+auto+' BPM ':'박을 찾기 어렵습니다. BPM을 직접 확인하세요.'
   if(auto)button($('measurement'),'측정값 적용',()=>{$('tempo').value=auto})
+  if(p.detectedStart?.firstSignal!=null){
+    const origin=p.detectedStart
+    $('measurement').append(document.createElement('br'),'첫 유효음 '+origin.firstSignal+'초 · 시작점 후보 '+origin.offset+'초 (첫 강박은 검수 필요) ')
+    button($('measurement'),'자동 시작점 적용',()=>{$('offset').value=origin.offset})
+  }
   $('pulseResult').replaceChildren()
   $('pulse').disabled=false
   $('pulse').onclick=async()=>{
@@ -137,25 +142,34 @@ async function openProject(id){
       if(current!==url)return
       result.textContent=data.candidates.length?
         data.source+' · 스네어 두 박 주기 / 킥 대비 / 8분 격자 집중도 (정확도 미측정). 박 위치는 첫 마디 추정과 다릅니다.':'안정된 박을 찾지 못했습니다.'
+      if(data.origin?.firstSignal!=null){
+        const o=data.origin
+        const row=document.createElement('div')
+        row.textContent='첫 유효음 '+o.firstSignal+'초'+(o.ensembleEntry!=null?' / 합주 진입 후보 '+o.ensembleEntry+'초':'')+' · 카운트인·픽업 확인 필요 '
+        button(row,'자동 시작점 '+o.offset+'초 적용',()=>{$('offset').value=o.offset})
+        result.append(row)
+      }
       for(const c of data.candidates){
         const line=document.createElement('div')
         button(line,c.bpm+' BPM 선택',()=>{$('tempo').value=c.bpm})
         line.append(' '+c.snare+' / '+c.kickContrast+' / '+c.eighth+' ')
-        if(c.offset!==null)button(line,'백비트 후보 · '+c.bpm+' BPM + '+c.offset+'초',()=>{
-          $('tempo').value=c.bpm;$('offset').value=c.offset
+        if(c.startOffset!=null)button(line,'시작 구간 박 후보 · '+c.bpm+' BPM + '+c.startOffset+'초',()=>{
+          $('tempo').value=c.bpm;$('offset').value=c.startOffset
         })
         result.append(line)
       }
     }catch(error){if(current===url)result.textContent=error.message}
     finally{if(current===url)$('pulse').disabled=false}
   }
-  $('bassEngine').value=p.variants?.bass?.bassEngine||'legacy'
+  $('useAI').checked=true
+  $('bassEngine').value='performance'
   function bassOptions(){
     const enabled=$('bassEngine').value==='performance'
     $('bassHint').textContent=enabled?'미검수 · 기존 악보가 있으면 별도 프로젝트를 만듭니다.':''
     $('generate').textContent=enabled&&p.variants?'새 프로젝트로 악보 5종 생성':p.variants?'악보 5종 다시 생성':'악보 5종 생성'
   }
-  $('bassEngine').onchange=bassOptions
+  $('bassEngine').onchange=()=>{if($('bassEngine').value==='performance')$('useAI').checked=true; bassOptions()}
+  $('useAI').onchange=()=>{$('bassEngine').value=$('useAI').checked?'performance':'legacy'; bassOptions()}
   bassOptions()
   const key=base.keyEstimate
   if(p.variants)$('measurement').append(document.createElement('br'),key?
