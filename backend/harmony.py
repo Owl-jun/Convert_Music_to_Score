@@ -49,6 +49,49 @@ def classify(weights,key,voice,low,target=None):
     if rival and best-rival[0]<.035: return default
     return dict(label=label,kind=kind,function=function)
 
+def supported(w,key,v,b,target):
+    """Keep harmonic function separate from observed pitch content."""
+    base=classify(w,key,v,b,target)
+    names=list(SHARP if key and key['fifths']>0 else ROOTS)
+    if key and key['fifths']==-6: names[11]='Cb'
+    bass=int(b.argmax()) if b.max()>=.7 else None
+    strong=set(np.flatnonzero(w>=max(.10,.40*w.max())))
+    options=[]
+    for root in strong:
+        for suffix,intervals in [('sus2',(2,7)),('sus4',(5,7)),('add9',(2,4,7)),
+                                 ('7',(4,7,10)),('maj7',(4,7,11)),('m7',(3,7,10)),
+                                 ('9',(2,4,7,10)),('maj9',(2,4,7,11)),('m9',(2,3,7,10))]:
+            pcs={root}|{(root+i)%12 for i in intervals}
+            if pcs!=strong or sum(w[list(pcs)])<.81: continue
+            if suffix.startswith('sus') and max(w[(root+3)%12],w[(root+4)%12])>.05: continue
+            options.append((root,names[root]+suffix))
+    preferred=[item for item in options if item[0]==bass]
+    if len(preferred or options)==1:
+        root,symbol=(preferred or options)[0]
+        if symbol!=base['label']:
+            base=dict(label=symbol,kind='observed',function='')
+    label=base['label']
+    if label=='?': return base
+    name=label[:2] if label[1:2] in ('#','b') else label[0]
+    # Borrowed symbols can use the parallel key's accidental spelling.
+    root=11 if name=='Cb' else (SHARP if '#' in name else ROOTS).index(name)
+    suffix=label[len(name):]
+    third=3 if suffix.startswith(('m7','m9','dim')) or suffix=='m' else 4
+    third={'sus2':2,'sus4':5}.get(suffix,third)
+    pcs={root,(root+third)%12,(root+(6 if suffix=='dim' else 7))%12}
+    if suffix.endswith(('7','9')) and suffix!='add9':
+        pcs.add((root+(11 if 'maj' in suffix else 10))%12)
+    if suffix.endswith('9'): pcs.add((root+2)%12)
+    coverage=float(w[list(pcs)].sum())
+    if len(pcs)>3 and (not pcs<=strong or coverage<.81):
+        simple=triad(w,key,v,b)
+        if simple=='?': return dict(label='?',kind='unknown',function='')
+        return dict(label=simple,kind='observed',function='',review_required=True)
+    if bass in pcs and bass!=root and bass in strong:
+        base['label']+='/'+names[bass]
+    return dict(base,coverage=coverage,review_required=True)
+
+
 def progression(regions,key,melody,bass):
     observations=[(w,histogram(melody,t,t+span),histogram(bass,t,t+span)) for t,span,w in regions]
     roots=[triad(w,key,v,b) for w,v,b in observations]
@@ -57,7 +100,7 @@ def progression(regions,key,melody,bass):
         target=roots[i+1] if i+1<len(roots) else None
         if i+2<len(roots) and np.dot(w,observations[i+1][0])>.93*np.linalg.norm(w)*np.linalg.norm(observations[i+1][0]):
             target=roots[i+2]
-        chord=classify(w,key,v,b,target)
+        chord=supported(w,key,v,b,target)
         result.append(dict(t=regions[i][0],**chord))
     return result
 

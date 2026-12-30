@@ -23,7 +23,7 @@ function edit(project,url,source){
     score.parts.forEach((p,i)=>$('part').add(new Option(p.name,i)))
     $('part').value=part
     $('part').onchange=e=>{part=+e.target.value;index=0;draw()}
-    const pitch=p=>p==null?'쉼표':score.mode==='drums'?({36:'킥',38:'스네어',42:'하이햇',45:'탐',49:'심벌'})[p]:'C C# D D# E F F# G G# A A# B'.split(' ')[p%12]+(Math.floor(p/12)-1)
+    const pitch=p=>p==null?'쉼표':score.mode==='drums'?({35:'어쿠스틱 킥',36:'킥',38:'스네어',40:'전자 스네어',42:'닫힌 햇',44:'페달 햇',46:'열린 햇',43:'하이 플로어 탐',48:'하이 미들 탐',52:'차이나',53:'라이드 벨',55:'스플래시',57:'크래시 2',59:'라이드 2',41:'플로어 탐',45:'로우 탐',47:'미들 탐',50:'하이 탐',49:'크래시',51:'라이드'})[p]:'C C# D D# E F F# G G# A A# B'.split(' ')[p%12]+(Math.floor(p/12)-1)
     const position=t=>(Math.floor(t/(score.meter*4))+1)+'마디 '+(1+t%(score.meter*4)/4)+'박'
     notes.forEach((n,i)=>$('events').add(new Option(position(n.t)+' · '+[n.p,...(n.extra||[])].map(pitch).join(' '),i)))
     $('events').value=index
@@ -41,12 +41,35 @@ function edit(project,url,source){
       else $(k).disabled=true
     }
     const actions=$('actions')
+    const event=notes[index]
+    if(score.bassEngine==='performance' && event?.rawIndex!=null){
+      const info=document.createElement('p')
+      info.textContent='편집 전 타격 번호 '+event.rawIndex+(event.collisions?.length?' · 같은 칸에 추가 타격 '+event.collisions.join(', '):'')
+      actions.append(info)
+    }
+    if(event?.rawIndices && score.experimental){
+      const info=document.createElement('p')
+      info.textContent='편집 전 모델 후보 · 분리음 일치 '+event.matched+' / 모델 단독 '+(event.rawIndices.length-event.matched)+' · 원시 번호 '+event.rawIndices.join(', ')
+      for(const hit of event.evidence||[]){
+        const line=document.createElement('div')
+        line.textContent=hit.start.toFixed(3)+'초 · GM '+hit.pitch+' '+pitch(hit.pitch)+
+          (hit.peer==null?' · 모델 단독':' · 분리음 '+hit.peer.toFixed(3)+'초')
+        info.append(line)
+      }
+      if(event.rawIndices.length>new Set((event.evidence||[]).map(h=>h.pitch)).size)
+        info.append('같은 격자의 동일 음을 합쳐 표시합니다.')
+      actions.append(info)
+    }else if(event?.rawIndices){
+      const info=document.createElement('p')
+      info.textContent='편집 전 후보 기준 · 두 엔진 일치 '+event.matched+' / 단독 '+(event.rawIndices.length-event.matched)+' · 원시 번호 '+event.rawIndices.join(', ')
+      actions.append(info)
+    }
     function listen(player,tick){
       for(const a of document.querySelectorAll('audio'))a.pause()
       player.currentTime=(score.offset||0)+tick*15/score.bpm
       player.play()
     }
-    if(notes.length&&['drums','guitar','bass'].includes(score.mode)){
+    if(notes.length&&['drums','guitar','bass','keysBP','keysMT'].includes(score.mode)){
       const stem=$('stem-'+score.mode)
       if(stem)button(actions,'분리음 듣기',()=>listen(stem,notes[index].t))
       button(actions,'원음 비교',()=>listen($('mix'),notes[index].t))
@@ -72,16 +95,16 @@ function edit(project,url,source){
       $('symbol').value=score.chords[chord].label
       const current=score.chords[chord]
       const reason=document.createElement('p')
-      reason.textContent=[kinds[current.kind],current.function].filter(Boolean).join(' · ')
+      reason.textContent=[kinds[current.kind],current.function,current.coverage!=null?'코드 구성음 비중 '+Math.round(100*current.coverage)+'% · 검토 필요':''].filter(Boolean).join(' · ')
       actions.append(reason)
       score.chords.forEach((c,i)=>{
         if(['modal','secondary','substitute'].includes(c.kind))
           button(actions,position(c.t)+' · '+c.label+' · '+kinds[c.kind],()=>{chord=i;draw();listen($('mix'),c.t)})
       })
       button(actions,'코드 구간 듣기',()=>listen($('mix'),current.t))
-      $('symbol').onchange=e=>change(()=>Object.assign(current,{label:e.target.value.trim(),kind:'manual',function:''}))
+      $('symbol').onchange=e=>change(()=>Object.assign(current,{label:e.target.value.trim(),kind:'manual',function:'',coverage:null}))
     }
-    if(notes.length&&['guitar','drums','piano'].includes(score.mode)){
+    if(notes.length&&['guitar','drums','piano','keysBP','keysMT'].includes(score.mode)){
       actions.insertAdjacentHTML('beforeend','<label>동시음 MIDI <input id="extra" placeholder="예: 42,49"></label><br>')
       $('extra').value=(notes[index].extra||[]).join(',')
       $('extra').onchange=e=>change(()=>notes[index].extra=e.target.value.split(',').filter(x=>x.trim()).map(Number))

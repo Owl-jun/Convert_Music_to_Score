@@ -24,10 +24,10 @@ async function list(){
   $('list').replaceChildren()
   for(const p of projects)button($('list'),p.title,()=>openProject(p.id))
 }
-$('upload').onsubmit=async e=>{
+for(const form of [$('upload'),$('keyboard'),$('drumAI')])form.onsubmit=async e=>{
   e.preventDefault()
   $('msg').textContent='전송 중…'
-  const p=await api('/projects','POST',new FormData(e.target))
+  const p=await api(form.id==='upload'?'/projects':'/'+form.id,'POST',new FormData(e.target))
   e.target.reset()
   list();openProject(p.id)
 }
@@ -41,6 +41,7 @@ async function openProject(id){
   for(const a of document.querySelectorAll('audio'))a.pause()
   const msg=$('msg')
   msg.textContent=p.error?p.error+' · 파일 확인 후 다시 업로드하세요':p.status
+  if(p.status==='keyboard')msg.textContent='건반 후보 분석 중 · 로컬 CPU 처리'
   if(!['failed','cancelled','ready'].includes(p.status)){
     button(msg,'취소',async()=>{await api(url,'POST');openProject(id)})
     timer=setTimeout(()=>openProject(id),800);return
@@ -70,6 +71,43 @@ async function openProject(id){
     timer=setTimeout(()=>openProject(id),1000);return
   }
   if(p.sheetStatus==='failed')msg.append(' · '+p.sheetError)
+  $('bandOptions').hidden=!!(p.keyboard||p.drumAI)
+  if(p.drumAI){
+    const k=p.drumAI
+    $('description').textContent='YourMT3+ 실험 · 모델 '+k.model+' / 분리음 검출 '+k.acoustic+' / 같은 GM ±50ms 일치 '+k.matched+'쌍 · 미검증. 모델 후보만 표시 · 미지원 GM '+k.rawOnly+'개는 JSON에 보존. 닫힌 햇 42, 열린 햇 46, 탐 41/43/45/47/48/50, 라이드 51, 크래시 49, 스플래시 55'
+    const raw=document.createElement('a')
+    raw.href=url+'/drumAI.json';raw.textContent='양쪽 원시 후보 JSON'
+    $('variants').append(raw)
+    const stem=document.createElement('audio')
+    stem.id='stem-drums';stem.controls=true;stem.src=url+'/drums.wav'
+    $('stems').append('분리 드럼',stem)
+    $('pdf').hidden=false
+    refresh(url,p.revision,'drums')
+    edit(p,url,p.variants.drums)
+    return
+  }
+  if(p.keyboard){
+    const k=p.keyboard
+    $('editor').replaceChildren()
+    $('preview').removeAttribute('src')
+    $('pdf').hidden=true
+    $('pdfStatus').textContent=''
+    $('description').textContent=(k.source==='stem'?'독립 건반':'믹스 · 악기 오인 가능')+
+      ' · Basic Pitch '+k.basic+' / YourMT3+ '+k.direct+' · 동일 MIDI ±50ms 일치 '+k.matched+
+      '쌍 (정확도 미측정). 검토할 엔진을 선택하세요. 16분 격자에서 동시음은 합치고 길이는 다음 시작점까지 제한합니다.'
+    for(const [mode,label] of [['keysBP',k.basicInput+' · Basic Pitch'],['keysMT','YourMT3+ · 직접 분석']]){
+      button($('variants'),label,()=>{
+        $('pdf').hidden=false
+        refresh(url,p.revision,mode)
+        edit(p,url,p.variants[mode])
+      })
+    }
+    const raw=document.createElement('a')
+    raw.href=url+'/keyboard.json';raw.textContent='원시 후보와 출처 JSON'
+    $('variants').append(raw)
+    return
+  }
+  $('pdf').hidden=false
   const base=p.variants?.lead||p.score
   $('keyId').value=base.keyId??''
   $('extended').checked=base.extended??true
@@ -88,18 +126,62 @@ async function openProject(id){
   $('beats').value=base.meter;$('offset').value=base.offset||0
   $('measurement').textContent=auto?'자동 측정 · '+auto+' BPM ':'박을 찾기 어렵습니다. BPM을 직접 확인하세요.'
   if(auto)button($('measurement'),'측정값 적용',()=>{$('tempo').value=auto})
+  $('pulseResult').replaceChildren()
+  $('pulse').disabled=false
+  $('pulse').onclick=async()=>{
+    const result=$('pulseResult')
+    $('pulse').disabled=true
+    result.textContent='타격 위치 비교 중…'
+    try{
+      const data=await api(url+'/pulse')
+      if(current!==url)return
+      result.textContent=data.candidates.length?
+        data.source+' · 스네어 두 박 주기 / 킥 대비 / 8분 격자 집중도 (정확도 미측정). 박 위치는 첫 마디 추정과 다릅니다.':'안정된 박을 찾지 못했습니다.'
+      for(const c of data.candidates){
+        const line=document.createElement('div')
+        button(line,c.bpm+' BPM 선택',()=>{$('tempo').value=c.bpm})
+        line.append(' '+c.snare+' / '+c.kickContrast+' / '+c.eighth+' ')
+        if(c.offset!==null)button(line,'백비트 후보 · '+c.bpm+' BPM + '+c.offset+'초',()=>{
+          $('tempo').value=c.bpm;$('offset').value=c.offset
+        })
+        result.append(line)
+      }
+    }catch(error){if(current===url)result.textContent=error.message}
+    finally{if(current===url)$('pulse').disabled=false}
+  }
+  $('bassEngine').value=p.variants?.bass?.bassEngine||'legacy'
+  function bassOptions(){
+    const enabled=$('bassEngine').value==='performance'
+    $('bassHint').textContent=enabled?'미검수 · 기존 악보가 있으면 별도 프로젝트를 만듭니다.':''
+    $('generate').textContent=enabled&&p.variants?'새 프로젝트로 악보 5종 생성':p.variants?'악보 5종 다시 생성':'악보 5종 생성'
+  }
+  $('bassEngine').onchange=bassOptions
+  bassOptions()
   const key=base.keyEstimate
   if(p.variants)$('measurement').append(document.createElement('br'),key?
     (base.keyId==null?'추정 조성 · ':'지정 조성 · ')+key.name+'  /  '+key.notes.join(' '):('keyEstimate' in base?'조성 미확인 · 조성을 직접 지정할 수 있습니다.':'기존 악보 · 다시 생성하면 조성을 분석합니다.'))
   if(base.diatonic?.length)$('measurement').append(document.createElement('br'),'다이아토닉 코드 · '+base.diatonic.join('  '))
   $('generate').onclick=async()=>{
-    if(p.variants&&!confirm('다섯 악보의 편집 내용을 교체합니다. 원본 대역 악보는 유지됩니다.'))return
-    await api(url+'/sheets','POST',{extended:$('extended').checked,useAI:$('useAI').checked,keyId:$('keyId').value===''?null:+$('keyId').value,bpm:+$('tempo').value,meter:+$('beats').value,offset:+$('offset').value,revision:p.revision,replace:!!p.variants})
-    openProject(id)
+    const bassEngine=$('bassEngine').value
+    const experimental=bassEngine==='performance'
+    if(experimental&&!$('useAI').checked)throw Error('연주 검출은 악기 분리를 켜 주세요.')
+    if(p.variants&&!experimental&&!confirm('다섯 악보의 편집 내용을 교체합니다. 원본 대역 악보는 유지됩니다.'))return
+    const next=await api(url+'/sheets','POST',{bassEngine,extended:$('extended').checked,useAI:$('useAI').checked,keyId:$('keyId').value===''?null:+$('keyId').value,bpm:+$('tempo').value,meter:+$('beats').value,offset:+$('offset').value,revision:p.revision,replace:!!p.variants&&!experimental})
+    if(next.id&&next.id!==id)list()
+    openProject(next.id||id)
   }
-  const modes={lead:['멜로디 + 코드','보컬 음역의 주선율 후보와 장·단3화음'],piano:['피아노','멜로디와 저음을 양손에 배치한 편곡'],drums:['드럼','타격 추정 · 킥 36, 스네어 38, 하이햇 42, 탐 45, 심벌 49'],bass:['베이스','저역 단음 추정 · 실제 소리는 한 옥타브 아래'],guitar:['기타','코드 기반 3화음 편곡 · 실제 소리는 한 옥타브 아래'],original:['원본 대역','대역별 검출 결과']}
+  const modes={lead:['멜로디 + 코드','보컬 음역의 주선율 후보와 장·단3화음'],piano:['피아노','양손 편곡 · 실제 건반 연주 미채보'],drums:['드럼','자동 추정 · 킥 36, 스네어 38, 하이햇 42 · 플로어 탐 41, 로우 탐 45, 미들 탐 47, 하이 탐 50, 크래시 49, 라이드 51 · 검토 필요'],bass:['베이스','저역 단음 추정 · 실제 소리는 한 옥타브 아래'],guitar:['기타','통합 기타 후보 · 실제 소리는 한 옥타브 아래'],original:['원본 대역','대역별 검출 결과']}
   function show(mode){
     $('description').textContent=modes[mode].join(' · ')
+    if(mode==='bass'){
+      const desc=$('description')
+      if(p.variants.bass.bassEngine==='performance'){
+        desc.textContent='연주 검출 실험 · 분리 베이스 · 실제 MIDI보다 한 옥타브 높게 기보 · 검토 필요 '
+        const link=document.createElement('a')
+        link.href=url+'/bass.json';link.download='bass.json';link.textContent='원시 타격 JSON'
+        desc.append(link)
+      }else desc.textContent='기존 FFT 추정 · 같은 음 병합'
+    }
     if(mode==='guitar'&&base.guitarDetected)$('description').textContent='통합 기타 · 기타 1/2 미구분 · 동시음과 시작점은 검토가 필요합니다.'
     if(mode==='guitar'&&!base.separated&&!p.variants.guitar.parts[0].notes.length)$('description').textContent='코드만 표시합니다. 기타 음표는 악기 분리를 켜고 다시 생성하세요.'
     if(mode==='lead'&&base.separated){
@@ -117,6 +199,22 @@ function refresh(url,revision,mode){
   const query='?v='+revision+'&mode='+(mode||'')
   $('pdf').href=url+'/score.pdf'+query
   $('pdf').download=(mode||'score')+'.pdf'
+  $('pdfStatus').textContent=''
+  $('pdf').onclick=async e=>{
+    e.preventDefault()
+    const {href,download}=e.currentTarget
+    $('pdfStatus').textContent='PDF 생성 중…'
+    try{
+      const r=await fetch(href)
+      if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||'PDF 오류 '+r.status)
+      const blob=await r.blob()
+      if(await blob.slice(0,5).text()!=='%PDF-')throw Error('PDF 형식 오류')
+      const link=document.createElement('a')
+      link.href=URL.createObjectURL(blob);link.download=download;link.click()
+      setTimeout(()=>URL.revokeObjectURL(link.href),60000)
+      $('pdfStatus').textContent='PDF 다운로드 시작'
+    }catch(err){$('pdfStatus').textContent=err.message}
+  }
   $('preview').src=url+'/preview'+query
 }
 list()

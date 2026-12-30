@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 class Tests(unittest.TestCase):
     def setUp(self):
         self.tmp=Path("data")/str(app.uuid.uuid4())
-        self.tmp.mkdir()
+        self.tmp.mkdir(parents=True)
         self.old=app.root
         app.root=self.tmp.resolve()
         self.c=app.app.test_client()
@@ -46,7 +46,12 @@ class Tests(unittest.TestCase):
 
 
     def test_revision(self):
-        url,s=self.upload(Path('data/30/signal.wav').read_bytes(),'test.wav')
+        import numpy as np
+        from backend.audio import RATE, save
+        t=np.arange(30*RATE)/RATE
+        path=self.tmp/'signal.wav'
+        save(path,.2*(np.sin(2*np.pi*110*t)+np.sin(2*np.pi*440*t))*(t%2<1))
+        url,s=self.upload(path.read_bytes(),'test.wav')
         raw=app.root/s['id']/'raw.json'
         before=raw.read_bytes()
         score=s['score']

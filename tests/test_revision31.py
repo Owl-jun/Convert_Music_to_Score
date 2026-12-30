@@ -25,3 +25,24 @@ class IntegrationTests(unittest.TestCase):
         self.assertAlmostEqual(notes[0]['end'],32767/16000+.5)
         self.assertEqual(notes[0]['start'],.5)
 
+
+class LiveTests(unittest.TestCase):
+    def test_signed_lag_and_silence(self):
+        from revision31.live import correlation
+        import numpy as np
+        x = np.zeros(200)
+        x[30] = 1
+        self.assertEqual(correlation(-np.roll(x,7),x,15)[0],7)
+        self.assertLess(correlation(-np.roll(x,7),x,15)[1],-.99)
+        self.assertIsNone(correlation(x,x*0,15))
+
+    def test_program_filter(self):
+        v = dict(events=[('tie',0),('program',40),('velocity',1),
+                         ('pitch',55),('shift',50),('velocity',0),('EOS',0),
+                         ('program',29)],tps=100,programs={'40':[40,'Strings'],
+                         '29':[30,'Guitar']},segment=32767,sample_rate=16000)
+        rows = [[[0,p,2,3,4,5,3,6] for p in (1,7)]]
+        events = trace(rows,v)
+        self.assertEqual([e['rawProgram'] for e in events if e['action']=='on'],[40,29])
+        self.assertEqual([n['program'] for n in decode(rows,v,2)],[30])
+        self.assertEqual(signature(independent(events,2,v)),signature(decode(rows,v,2)))

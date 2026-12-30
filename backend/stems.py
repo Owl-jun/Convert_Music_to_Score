@@ -56,6 +56,10 @@ def separate(folder,progress):
             out[:,start:end]+=stem
             if end==total: break
         for name,track in zip(model.sources,out):
+            if name=='drums':
+                with wave.open(str(folder/'drums44.wav'),'wb') as f:
+                    f.setparams((1,2,rate,0,'NONE',''))
+                    f.writeframes((np.clip(track.numpy(),-1,1)*32767).astype('<i2').tobytes())
             save(folder/(name+'.wav'),torchaudio.functional.resample(track,rate,RATE).numpy())
     (folder/'separation.txt').write_text(VERSION)
 

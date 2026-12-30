@@ -1,13 +1,22 @@
-﻿from html import escape
+from html import escape
 from threading import Lock
-import subprocess
+import subprocess, os, shutil, tempfile, re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 import verovio
-from .sheets import DRUMS
+from .sheets import KIT as DRUMS
 
 lock=Lock()
 
-def musicxml(s):
+def balanced_page_breaks(system_count, max_rows):
+    """Evenly spread systems across the minimum readable page count."""
+    if system_count <= 0:
+        return set()
+    pages=(system_count+max_rows-1)//max_rows
+    base,extra=divmod(system_count,pages)
+    return {i*base+min(i,extra) for i in range(1,pages)}
+
+def musicxml(s,max_rows=None):
     bar=s['meter']*4
     parts=[(i,p) for i,p in enumerate(s['parts']) if p['visible']]
     if not parts:
@@ -15,11 +24,14 @@ def musicxml(s):
     length=max((n['t']+n['d'] for _,p in parts for n in p['notes']),default=1)
     mode=s.get('mode')
     lyrics=mode=='lead' and any(n.get('lyric') for _,p in parts for n in p['notes'])
-    per_line=2 if lyrics or mode in ('guitar','drums') else 4
+    per_line=4
     key=s.get('keyEstimate') if mode!='drums' else None
     fifths=key['fifths'] if key else 0
     signature=f'<key><fifths>{fifths}</fifths></key>' if key else ''
     length=max(length,s.get('length',1))
+    system_ticks=bar*per_line
+    rows=max_rows or (6 if mode=='piano' and len(parts)==2 else 8)
+    page_breaks=balanced_page_breaks((length+system_ticks-1)//system_ticks,rows)
     marks={}
     previous=None
     for c in s.get('chords',[]):
@@ -47,9 +59,8 @@ def musicxml(s):
                 while cursor<end:
                     if cursor%bar==0:
                         xml+=f'<measure number="{cursor//bar+1}">'
-                        if mode and cursor and cursor%(bar*per_line)==0:
-                            rows=4 if mode=='piano' else (8 if lyrics else 7)
-                            xml+='<print new-page="yes"/>' if cursor%(bar*per_line*rows)==0 else '<print new-system="yes"/>'
+                        if mode and cursor and cursor%system_ticks==0:
+                            xml+='<print new-page="yes"/>' if cursor//system_ticks in page_breaks else '<print new-system="yes"/>'
                     if not cursor:
                         bass=mode=='bass' or (mode=='piano' and i==1) or (not mode and i==0)
                         sign,line=('F',4) if bass else ('G',2)
@@ -99,7 +110,8 @@ def musicxml(s):
                         xml+='<note>'+('<chord/>' if k else '')+f'{body}<duration>{d}</duration>'
                         xml+=''.join(f'<tie type="{t}"/>' for t in ties)+f'<type>{kind}</type>'
                         if d in (6,12): xml+='<dot/>'
-                        if mode=='drums' and pitch in (42,49): xml+='<notehead>x</notehead>'
+                        if mode=='drums' and pitch in (42,44,49,51,52,53,55,57,59): xml+='<notehead>x</notehead>'
+                        if mode=='drums' and pitch==46: xml+='<notehead>circle-x</notehead>'
                         if not k: xml+=beam
                         if ties:
                             xml+='<notations>'+''.join(f'<tied type="{t}"/>' for t in ties)+'</notations>'
@@ -111,8 +123,27 @@ def musicxml(s):
         xml+='</part>'
     return xml+'</score-partwise>'
 
+def staff_lines_fit(svg):
+    """Check engraved staff positions against the 297-mm A4 page."""
+    root=ET.fromstring(svg)
+    for n in root.iter():
+        if 'staff' not in n.get('class','').split():
+            continue
+        for p in n:
+            m=re.match(r'M[-\d.]+ ([-\d.]+) L',p.get('d',''))
+            if m and float(m[1])>26900: # 29700 - 1800 top - 1000 bottom
+                return False
+    return True
+
+
 def render(s,title,preview=False):
-    if s.get('mode')=='piano' and s.get('provenance','arrangement')=='arrangement':
+    if s.get('mode')=='drums' and s.get('experimental'):
+        title='Experimental drums / '+title
+    if s.get('mode') in ('keysBP','keysMT'):
+        title='Experimental '+('BP' if s['mode']=='keysBP' else 'YourMT3+')+' / '+s.get('source','')+' / '+title
+    if s.get('mode')=='bass':
+        title=('Bass review / ' if s.get('bassEngine')=='performance' else 'Bass FFT / ')+title
+    if s.get('mode')=='piano':
         title='Piano arrangement / '+title
     if s.get('mode')=='guitar' and s.get('guitarDetected'):
         title='Combined guitar / '+title
@@ -121,21 +152,69 @@ def render(s,title,preview=False):
         tk=verovio.toolkit()
         if s.get('mode')=='lead' and Path('C:/Windows/Fonts/malgun.ttf').exists():
             family=tk.registerTextFontFile('C:/Windows/Fonts/malgun.ttf')
-            if family: tk.setOptions(dict(fontText=family,lyricSize=4.2))
-        xml=musicxml(s)
+            if family: tk.setOptions(dict(fontText=family,lyricSize=3.2))
+        max_rows=6 if s.get('mode')=='piano' and sum(bool(p.get('visible')) for p in s['parts'])==2 else 8
+        xml=musicxml(s,max_rows)
         if s.get('mode'): tk.setOptions(dict(breaks='encoded' if '<print ' in xml else 'auto',spacingSystem=7,mnumInterval=1))
-        tk.setOptions(dict(pageWidth=2100,pageHeight=2970,pageMarginTop=180,header='none',footer='none',scale=40))
+        tk.setOptions(dict(pageWidth=2100,pageHeight=2970,pageMarginTop=180,pageMarginBottom=100,header='none',footer='none',scale=40,justifyVertically=bool(s.get('mode')),justificationMaxVertical=.85))
         if not tk.loadData(xml):
             raise ValueError('MusicXML 오류')
 
+        pages=[tk.renderToSVG(i) for i in range(1,tk.getPageCount()+1)]
+        while s.get('mode') and max_rows>1 and not all(staff_lines_fit(svg) for svg in pages):
+            max_rows-=1
+            if not tk.loadData(musicxml(s,max_rows)):
+                raise ValueError('MusicXML layout failed')
+            pages=[tk.renderToSVG(i) for i in range(1,tk.getPageCount()+1)]
         html="""<!doctype html><meta charset=utf-8><style>@page{size:A4;margin:0}body{margin:0}
         section{position:relative;break-after:page}svg{display:block;width:210mm;height:296mm}
         .syl text{font-family:"Malgun Gothic","Noto Sans CJK KR",sans-serif}
         header{position:absolute;top:7mm;left:10mm;right:10mm;font:14px sans-serif;display:flex;justify-content:space-between}</style>"""
-        for i in range(1,tk.getPageCount()+1):
-            html+=f"<section><header><b>{escape(title[:30])}</b><span>{s['bpm']} BPM / {i}</span></header>{tk.renderToSVG(i)}</section>"
+        for i,svg in enumerate(pages,1):
+            html+=f"<section><header><b>{escape(title[:30])}</b><span>{s['bpm']} BPM / {i}</span></header>{svg}</section>"
     if preview: return html
     script=Path(__file__).resolve().parents[1]/'scripts/print.mjs'
-    return subprocess.run(['node',str(script)],input=html.encode(),stdout=subprocess.PIPE,check=True,timeout=90).stdout
+    edge=edge_path()
+    if not edge:
+        data=subprocess.run(['node',str(script)],input=html.encode(),capture_output=True,check=True,timeout=90).stdout
+    else:
+        with tempfile.TemporaryDirectory(dir=script.parents[1]/'data',ignore_cleanup_errors=True) as folder:
+            src=Path(folder)/'score.html'
+            out=src.with_suffix('.pdf')
+            src.write_text(html,encoding='utf8')
+            subprocess.run([str(edge),'--headless=new','--no-default-browser-check','--disable-background-networking','--no-first-run',
+                            '--no-pdf-header-footer','--user-data-dir='+str(src.parent/'profile'),
+                            '--print-to-pdf='+str(out),src.as_uri()],capture_output=True,timeout=90,
+                            check=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            import time
+            for _ in range(100):
+                try:
+                    data=out.read_bytes()
+                    if b'%%EOF' in data[-64:]: break
+                except (FileNotFoundError,PermissionError):
+                    pass  # Edge can hold an exclusive handle during the last write.
+                time.sleep(.1)
+            else:
+                raise TimeoutError('Edge did not finish writing the PDF')
+            # Edge helper processes may briefly retain profile locks on Windows.
+            for _ in range(15):
+                try:
+                    shutil.rmtree(src.parent/'profile')
+                    break
+                except FileNotFoundError:
+                    break
+                except OSError:
+                    # Edge can still hold a file or recreate a temp subdirectory (WinError 145).
+                    # A transient cleanup failure must not invalidate an already generated PDF.
+                    time.sleep(.1)
+    if not data.startswith(b'%PDF-') or b'%%EOF' not in data[-64:]: raise ValueError('Invalid PDF')
+    return data
+
+
+def edge_path():
+    for key in ('ProgramFiles(x86)','ProgramFiles','LOCALAPPDATA'):
+        if os.environ.get(key):
+            path=Path(os.environ[key])/'Microsoft/Edge/Application/msedge.exe'
+            if path.is_file(): return path
 
 

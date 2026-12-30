@@ -4,6 +4,8 @@ import json
 import subprocess
 import sys
 import wave
+import time
+from quality.baseline import peak
 import numpy as np
 import torch
 from quality.baseline import sha, write
@@ -54,14 +56,19 @@ def infer(manifest, dest):
                 raise ValueError('expected nonempty mono or stereo PCM16 WAV')
             x = np.frombuffer(f.readframes(f.getnframes()),'<i2').reshape(-1,channels).astype('float32')/32767
         # Exact ffmpeg flags and non-overlapping padding from ymt3_common.py.
+        start = time.perf_counter(), time.process_time()
         ref = vendor_audio(path)
         n = vocab['segment']
         blocks = np.zeros(((len(ref)+n-1)//n,n),np.float32)
         blocks.ravel()[:len(ref)] = ref
         rows,_ = adapter.transcribe_segments(*sessions,blocks)
+        middle = time.perf_counter(), time.process_time()
         write(folder/'vendor.json',rows)
         notes = predict(x,sr,folder)
+        end = time.perf_counter(), time.process_time()
         write(folder/'current.json',notes)
+        write(folder/'cost.json',dict(vendorSeconds=middle[0]-start[0],currentSeconds=end[0]-middle[0],
+              cpuSeconds=end[1]-start[1],peakMiB=peak()/2**20))
         actual = resample(x.mean(axis=1),sr,16000)
         length = min(len(actual),len(ref))
         if sha(path)!=digest:
@@ -74,4 +81,3 @@ def infer(manifest, dest):
 
 if __name__=='__main__':
     infer(*map(Path,sys.argv[1:]))
-

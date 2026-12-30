@@ -4,9 +4,13 @@ import numpy as np
 from .audio import RATE
 
 from .tonality import ROOTS,histogram,key_for,triad,make_key,diatonic
+from . import bass as bass_model
 from . import stems,vocal,harmony as chord_analysis,drumtrack,guitar as guitar_model
-DRUMS={36:('F',4),38:('C',5),42:('G',5),45:('A',4),49:('A',5)}
+DRUMS={36:('F',4),38:('C',5),42:('G',5),41:('G',4),45:('A',4),47:('D',5),50:('E',5),49:('A',5),51:('F',5)}
+KIT={**DRUMS,35:('F',4),40:('C',5),43:('B',4),48:('D',5),44:('D',4),
+     46:('G',5),52:('B',5),53:('F',5),55:('B',5),57:('A',5),59:('F',5)}
 MODES={'lead':1,'piano':2,'drums':1,'bass':1,'guitar':1}
+EXPERIMENTS={'keysBP':1,'keysMT':1}
 
 def harmony(frame):
     return triad(chroma(frame))
@@ -102,7 +106,7 @@ def piano_arrangement(melody,bass):
                                 derivedFrom=origin,review_required=True) for n in events])
     return [hand('RH','melody',melody),hand('LH','bass',bass)]
 
-def build(path,bpm,meter,offset=0,words=None,key_id=None,guitar_output=None,extended=True,performance=None):
+def build(path,bpm,meter,offset=0,words=None,key_id=None,guitar_output=None,extended=True,performance=None,bass_engine="legacy"):
     with wave.open(str(path),'rb') as f:
         x=np.frombuffer(f.readframes(f.getnframes()),'<i2').astype(float)/32768
     x=x[round(offset*RATE):]
@@ -122,12 +126,35 @@ def build(path,bpm,meter,offset=0,words=None,key_id=None,guitar_output=None,exte
         melody=melody_line(x,step)
         bass=bass_line(x,step)
         percussion=x
+    # Keep the accompaniment reduction and chord input stable. A performance
+    # is a separate part and uses absolute time from the full separated stem.
+    bass_part=bass
+    if bass_engine=='performance':
+        if not separated: raise ValueError('연주 검출에는 악기 분리가 필요합니다.')
+        raw_bass=bass_model.detect(stems.read_wave(path.parent/'bass.wav'))
+        bass_part=bass_model.project(raw_bass,bpm,offset)
+        if performance is not None:
+            performance.update(bass=raw_bass,bassSource='HDemucs bass.wav',
+                               bassEngine=bass_model.ENGINE)
+    elif performance is not None:
+        performance.update(bassEngine='legacy-fft-grid',bassSource='bass.wav' if separated else 'mix.wav')
     attacks=drumtrack.raw_hits(percussion)
+    legacy_count=len(attacks)
+    native=path.parent/'drums44.wav'
+    if separated and native.exists():
+        samples=stems.read_wave(native)[round(offset*44100):]
+        evidence=drumtrack.high_attacks(samples,44100)
+        attacks=drumtrack.supplement(attacks,evidence,44100)
     hits=drumtrack.quantize(attacks,step)
     if performance is not None:
         origin=round(offset*RATE)
         performance.update(sampleRate=RATE,drumStartSample=origin,separated=separated,
-                           drums=[dict(sample=int(t)+origin,pitch=p,strength=w) for t,p,w in attacks])
+                           drums=[dict(sample=int(t)+origin,pitch=p,strength=w,
+                                       detector='native-high' if i>=legacy_count else
+                                                'resonance' if p in (41,45,47,50) else
+                                                'metal-tail' if p in (49,51) else 'bands16',
+                                       review_required=True)
+                                  for i,(t,p,w) in enumerate(attacks)])
     chords=[]
     guitar=[]
     bar=meter*4
@@ -141,6 +168,22 @@ def build(path,bpm,meter,offset=0,words=None,key_id=None,guitar_output=None,exte
     key=make_key(key_id%12,key_id//12) if key_id is not None else key_for(melody,bass,[w for _,_,w in regions])
     degrees={label:pcs for pcs,label in diatonic(key)} if key else {}
     if extended:
+        # Preserve the long window unless adjacent beats show a clear change.
+        refined=[]
+        for start,span,w in regions:
+            beats=[(j,chroma(x[round(j*step/2):round((j+4)*step/2)]))
+                   for j in range(start,min(start+span,length),4)]
+            cuts=[start]
+            for (_,a),(j,b) in zip(beats,beats[1:]):
+                norm=np.linalg.norm(a)*np.linalg.norm(b)
+                if norm and np.dot(a,b)<.68*norm:
+                    cuts.append(j)
+            if len(cuts)==1:
+                refined.append((start,span,w))
+            else:
+                for a,b in zip(cuts,cuts[1:]+[start+span]):
+                    refined.append((a,b-a,chroma(x[round(a*step/2):round(b*step/2)])))
+        regions=refined
         chords=chord_analysis.progression(regions,key,melody,bass)
     else:
         for start,span,weights in regions:
@@ -154,6 +197,8 @@ def build(path,bpm,meter,offset=0,words=None,key_id=None,guitar_output=None,exte
     def part(name,notes): return dict(name=name,visible=True,notes=notes)
     def sheet(mode,parts):
         metadata={}
+        if mode=='bass':
+            metadata.update(bassEngine=bass_engine,review_required=True)
         if mode=='piano':
             metadata.update(provenance='arrangement',transcriptionStatus='not_run',review_required=True)
         if mode=='guitar':
@@ -164,7 +209,7 @@ def build(path,bpm,meter,offset=0,words=None,key_id=None,guitar_output=None,exte
     display=vocal.annotate(melody,words,bpm,offset) if separated else melody
     return dict(lead=sheet('lead',[part('Melody',display)]),
                 piano=sheet('piano',piano_arrangement(melody,bass)),
-                bass=sheet('bass',[part('Bass',bass)]),
+                bass=sheet('bass',[part('Bass',bass_part)]),
                 drums=sheet('drums',[part('Drums',hits)]),
                 guitar=sheet('guitar',[part('Guitar',guitar)]))
 

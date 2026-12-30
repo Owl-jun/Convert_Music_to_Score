@@ -1,17 +1,32 @@
-﻿import {chromium} from 'playwright'
+import {chromium} from 'playwright'
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 const win=process.platform==='win32'
-const server=spawn(win?'.venv/Scripts/python.exe':'.venv/bin/python',['-c', "import app;app.root=app.root.parent/('browser-'+str(app.uuid.uuid4()));app.root.mkdir(exist_ok=True);app.app.run(port=5081)"],{stdio:'inherit'})
+const server=spawn(win?'.venv/Scripts/python.exe':'.venv/bin/python',['-c', "import app;app.root=app.root.parent/('browser-'+str(app.uuid.uuid4()));app.root.mkdir(exist_ok=True);from werkzeug.serving import make_server;s=make_server('127.0.0.1',0,app.app,threaded=True);print(s.server_port,flush=True);s.serve_forever()"],{stdio:['ignore','pipe','inherit']})
 let browser
 try{
   browser=await chromium.launch(win?{channel:'msedge'}:{})
   const page=await browser.newPage({viewport:{width:360,height:800},hasTouch:true})
   page.setDefaultTimeout(15000)
   page.on('pageerror',console.error)
-  await page.goto('http://127.0.0.1:5081')
+  const port=await new Promise((resolve,reject)=>{
+    server.stdout.once('data',data=>resolve(Number(data.toString().trim())))
+    server.once('exit',()=>reject(new Error('Local server exited')))
+  })
+  assert.ok(Number.isInteger(port)&&port>0)
+  await page.goto('http://127.0.0.1:'+port)
   assert.equal(await page.locator('input[type=url]').count(),0)
-  await page.locator('#upload input[type=file]').setInputFiles('data/30/signal.wav')
+  const signal=Buffer.alloc(44+16000*2*30)
+  signal.write('RIFF');signal.writeUInt32LE(signal.length-8,4);signal.write('WAVEfmt ',8)
+  signal.writeUInt32LE(16,16);signal.writeUInt16LE(1,20);signal.writeUInt16LE(1,22)
+  signal.writeUInt32LE(16000,24);signal.writeUInt32LE(32000,28)
+  signal.writeUInt16LE(2,32);signal.writeUInt16LE(16,34)
+  signal.write('data',36);signal.writeUInt32LE(signal.length-44,40)
+  for(let i=0;i<480000;i++){
+    const t=i/16000
+    if(t%2<1)signal.writeInt16LE(Math.round(6500*(Math.sin(220*Math.PI*t)+Math.sin(880*Math.PI*t))),44+2*i)
+  }
+  await page.locator('#upload input[type=file]').setInputFiles({name:'signal.wav',mimeType:'audio/wav',buffer:signal})
   const tap=name=>page.getByRole('button',{name,exact:true}).tap()
   await tap('업로드 및 분석')
   await page.waitForSelector('#p')
@@ -30,7 +45,11 @@ try{
   await page.frameLocator('#preview').locator('svg').first().waitFor()
   const download=page.waitForEvent('download')
   await page.locator('#pdf').tap()
-  await (await download).saveAs('data/edited.pdf')
+  const pdf=await download
+  assert.equal(await pdf.failure(),null)
+  const chunks=[]
+  for await (const chunk of await pdf.createReadStream())chunks.push(chunk)
+  assert.equal(Buffer.concat(chunks).subarray(0,5).toString(),'%PDF-')
   await page.locator('#useAI').uncheck()
   await page.locator('#keyId').selectOption('4')
   await tap('악보 5종 생성')
@@ -50,6 +69,11 @@ try{
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=360))
   }
   console.log('Five sheets and chord editing OK')
+  await page.setViewportSize({width:1366,height:900})
+  await page.reload()
+  await page.getByRole('button',{name:'signal',exact:true}).click()
+  await page.frameLocator('#preview').locator('svg').first().waitFor()
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=1366))
   const wav=Buffer.alloc(44+16000*2*12)
   wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8)
   wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22)

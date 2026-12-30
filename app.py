@@ -23,7 +23,7 @@ def write(d,state):
     tmp.write_text(json.dumps(state))
     tmp.replace(d/'state.json')
 
-def analyze(d):
+def analyze(d,experiment=None):
     def stage(status,**kw):
         with lock:
             s=read(d)
@@ -43,7 +43,23 @@ def analyze(d):
             audio.save(d/f'{i}.wav',band)
             raw.append(audio.detect(band))
         (d/'raw.json').write_text(json.dumps(raw))
-        stage('ready',score=audio.score(raw,bpm or 120),detectedBpm=bpm)
+        extra={}
+        if experiment and experiment[0]=='drumAI':
+            from backend import drum_ai
+            if not stage('drumAI'): return
+            info,variant=drum_ai.run(d,experiment[1])
+            validate(variant)
+            notation.musicxml(variant)
+            extra=dict(drumAI=info,variants=dict(drums=variant))
+        elif experiment:
+            from backend import keyboard
+            if not stage('keyboard'): return
+            info,variants=keyboard.run(d,*experiment)
+            for variant in variants.values():
+                validate(variant)
+                notation.musicxml(variant)
+            extra=dict(keyboard=info,variants=variants)
+        stage('ready',score=audio.score(raw,bpm or 120),detectedBpm=bpm,**extra)
     except Exception as exc:
         stage('failed',error=str(exc) or type(exc).__name__)
     finally:
@@ -67,10 +83,26 @@ def projects():
     if Path(f.filename).suffix.lower() not in formats: abort(415)
     return enqueue(f.filename,f.read())
 
-def enqueue(filename,blob):
+@app.post('/drumAI')
+@app.post('/keyboard')
+def keyboard_project():
+    import wave
+    f=request.files['file']
+    source='drumAI' if request.path=='/drumAI' else request.form.get('source')
+    bpm=request.form.get('bpm',type=int)
+    if source not in (('drumAI',) if request.path=='/drumAI' else ('mix','stem')) or not bpm or not 30<=bpm<=240: abort(400)
+    try:
+        with wave.open(f.stream,'rb') as w:
+            if (w.getframerate(),w.getnchannels(),w.getsampwidth())!=(44100,2,2): abort(415)
+    except (wave.Error,EOFError): abort(415)
+    f.stream.seek(0)
+    return enqueue(f.filename,f.read(),(source,bpm))
+
+
+def enqueue(filename,blob,experiment=None):
     key=hashlib.sha256(blob+audio.VERSION.encode()).hexdigest()
     with lock:
-        for file in root.glob('*/state.json'):
+        for file in (() if experiment else root.glob('*/state.json')):
             d=file.parent
             s=read(d)
             if s['key']==key and s['status']=='ready':
@@ -79,9 +111,13 @@ def enqueue(filename,blob):
         d.mkdir()
         (d/'input').write_bytes(blob)
         s=dict(title=Path(filename).stem[:50],status='queued',revision=0,key=key)
+        if experiment and experiment[0]=='drumAI':
+            s.update(key='drumAI-'+d.name,title='[드럼 AI 실험] '+s['title'])
+        elif experiment:
+            s.update(key='keyboard-'+d.name,title='[건반 실험 '+experiment[0]+'] '+s['title'])
         write(d,s)
         active.add(d.name)
-        pool.submit(analyze,d)
+        pool.submit(analyze,d,experiment)
         return dict(s,id=d.name),202
 
 def measure_existing(d):
@@ -108,7 +144,20 @@ def measure_tempo(uid):
             pool.submit(measure_existing,d)
         return {},202
 
-def generate(d,bpm,meter,offset,use_ai,key_id,extended):
+@app.get('/projects/<uuid:uid>/pulse')
+def pulse(uid):
+    d=root/str(uid)
+    with lock:
+        s=read(d)
+        if s['status']!='ready' or d.name in active: abort(409)
+        source='drums.wav' if (d/'drums.wav').is_file() else 'mix.wav'
+        x=stems.read_wave(d/source)
+    bpm=s.get('detectedBpm') or tempo.estimate(x)
+    hits=sheets.drumtrack.raw_hits(x)
+    return dict(source=source,candidates=tempo.alternatives(bpm,hits))
+
+
+def generate(d,bpm,meter,offset,use_ai,key_id,extended,bass_engine='legacy'):
     def progress(stage,percent):
         with lock:
             write(d,dict(read(d),sheetProgress=f'{stage} {percent}%'))
@@ -118,7 +167,7 @@ def generate(d,bpm,meter,offset,use_ai,key_id,extended):
         progress('채보 및 정렬',0)
         performance={}
         result=sheets.build(d/'mix.wav',bpm,meter,offset,words,key_id,guitar_output,extended,
-                            performance=performance)
+                            performance=performance,bass_engine=bass_engine)
         for score in result.values():
             validate(score)
             notation.musicxml(score)
@@ -147,6 +196,8 @@ def create_sheets(uid):
     key_id=q.get('keyId')
     if key_id is not None and (type(key_id)!=int or not 0<=key_id<24): abort(400)
     use_ai=q.get('useAI',False) is True
+    engine=q.get('bassEngine','legacy')
+    if engine not in ('legacy','performance') or (engine=='performance' and not use_ai): abort(400)
     if use_ai and not (stems.MODEL.is_file() and (stems.ASR/'model.bin').is_file() and guitar.WEIGHTS.is_file() and guitar.PITCH.is_file()):
         return {'error':'분리·가사 모델이 없습니다. scripts/install-ai.ps1을 실행하세요.'},400
     bpm,meter,offset=q.get('bpm'),q.get('meter'),q.get('offset')
@@ -155,11 +206,23 @@ def create_sheets(uid):
     with lock:
         s=read(d)
         if s['status']!='ready' or d.name in active or s['revision']!=q.get('revision'): abort(409)
-        if s.get('variants') and not q.get('replace'): abort(409)
+        if s.get('keyboard') or s.get('drumAI'): abort(409)
+        if s.get('variants') and engine=='performance':
+            # Re-score a private copy. Never replace an existing edited score.
+            src=d
+            d=root/str(uuid.uuid4())
+            d.mkdir()
+            for name in ('input','mix.wav','0.wav','1.wav','raw.json','bass.wav',
+                         'drums.wav','drums44.wav','vocals.wav','other.wav','separation.txt',
+                         'words-v5.json','guitar.wav','basic-pitch-v1.npy'):
+                if (src/name).is_file(): shutil.copyfile(src/name,d/name)
+            s=dict(status='ready',score=s['score'],detectedBpm=s.get('detectedBpm'),
+                   revision=0,key='bass-'+d.name,title=f'[Bass {bpm}] '+s['title'][:40])
+        elif s.get('variants') and not q.get('replace'): abort(409)
         active.add(d.name)
         write(d,dict(s,sheetStatus='working',sheetProgress='작업 대기 중'))
-        pool.submit(generate,d,bpm,meter,offset,use_ai,key_id,q.get('extended',True) is True)
-        return {},202
+        pool.submit(generate,d,bpm,meter,offset,use_ai,key_id,q.get('extended',True) is True,engine)
+        return dict(id=d.name),202
 
 @app.route('/projects/<uuid:uid>',methods=['GET','DELETE','PATCH','POST'])
 def project(uid):
@@ -181,6 +244,9 @@ def project(uid):
             if not isinstance(score,dict): abort(400)
             mode=score.get('mode')
             if mode is not None and (not isinstance(mode,str) or mode not in s.get('variants',{})): abort(400)
+            if s.get('drumAI') and mode=='drums': score['experimental']=True
+            if s.get('keyboard') and mode in sheets.EXPERIMENTS:
+                score.update(source=s['keyboard']['source'],review_required=True)
             if score.get('keyEstimate')!=s.get('variants',{}).get(mode,{}).get('keyEstimate'): abort(400)
             try:
                 validate(score)
@@ -202,8 +268,8 @@ def validate(s):
     number(s['bpm'],30,240)
     number(s['meter'],2,6)
     mode=s.get('mode')
-    check(mode is None or mode in sheets.MODES)
-    check(isinstance(s['parts'],list) and len(s['parts'])==sheets.MODES.get(mode,2))
+    check(mode is None or mode in (sheets.MODES|sheets.EXPERIMENTS))
+    check(isinstance(s['parts'],list) and len(s['parts'])==(sheets.MODES|sheets.EXPERIMENTS).get(mode,2))
     number(s.get('length',1),1,5000)
     for c in s.get('chords',[]):
         number(c['t'],0,5000)
@@ -218,11 +284,14 @@ def validate(s):
             number(n['t'],0,5000)
             number(n['d'],1,5000-n['t'])
             if n['p'] is not None: number(n['p'],21,108)
-            check(isinstance(n.get('extra',[]),list) and len(n.get('extra',[]))<=5)
+            check(isinstance(n.get('extra',[]),list) and len(n.get('extra',[]))<=(len(sheets.KIT)-1 if mode=='drums' else 87 if mode in ('keysBP','keysMT') else 5))
+            if mode=='drums' and n.get('extra'):
+                check(n['p'] is not None and None not in n['extra'])
+                check(len(set([n['p']]+n['extra']))==1+len(n['extra']))
             for pitch in [n['p']]+n.get('extra',[]):
                 if pitch is not None:
                     number(pitch,21,108)
-                    if mode=='drums': check(pitch in sheets.DRUMS)
+                    if mode=='drums': check(pitch in sheets.KIT)
 
 @app.get('/projects/<uuid:uid>/<name>')
 def asset(uid,name):
@@ -230,6 +299,15 @@ def asset(uid,name):
     with lock:
         s=read(d)
         if s['status']!='ready': abort(409)
+        if name=='bass.json' and s.get('variants',{}).get('bass',{}).get('bassEngine')=='performance':
+            snapshot=s.get('performanceFile','')
+            if not re.fullmatch(r'performance-[0-9a-f]{64}\.json',snapshot): abort(404)
+            perf=json.loads((d/snapshot).read_bytes())
+            return {k:perf[k] for k in ('bass','bassEngine','bassSource','sampleRate')}
+        if name=='drumAI.json' and s.get('drumAI'):
+            return send_file(d/name,as_attachment=True)
+        if name=='keyboard.json' and s.get('keyboard'):
+            return send_file(d/name,as_attachment=True)
         if name in ['0.wav','1.wav','mix.wav']: return send_file(d/name)
         if name in [n+'.wav' for n in (*stems.NAMES,'guitar')] and (d/'separation.txt').exists() and (d/name).is_file():
             return send_file(d/name)
@@ -240,7 +318,14 @@ def asset(uid,name):
             s['score']=s['variants'][mode]
             s['title']=s['title'][:19]+' / '+mode.title()
     if name=='preview': return notation.render(s['score'],s['title'],True),200,{'Cache-Control':'no-store'}
-    return notation.render(s['score'],s['title']),200,{'Content-Type':'application/pdf','Cache-Control':'no-store'}
+    try:
+        data=notation.render(s['score'],s['title'])
+    except Exception:
+        app.logger.exception('PDF export failed for %s',uid)
+        return {'error':'PDF 생성 실패 · Edge 또는 Node.js와 Playwright 설치 상태 및 서버 로그를 확인하세요.'},503
+    filename=request.args.get('mode') or 'score'
+    return data,200,{'Content-Type':'application/pdf','Cache-Control':'no-store',
+                     'Content-Disposition':f'attachment; filename="{filename}.pdf"'}
 
 if __name__=='__main__':
     for f in root.glob('*/state.json'):
