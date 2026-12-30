@@ -51,7 +51,7 @@ def decode(rows, vocab, duration):
     return sorted(notes, key=lambda n:n['start'])
 
 
-def direct():
+def runtime():
     verified('ymt/encoder.onnx','c1bd9de8bb59e6320b6eaec51ae730ac22636024efd17c6329670bb82cddb307')
     verified('ymt/decoder_step.onnx','cf03a33ffaaa54402b712df8637b2de0d03fb82600628edf958e1ae8ee5cb3f6')
     vocab = json.loads(verified('ymt/vocab.json','b7e3ed53004cf0030e8344ac19d0d4f5ff36bef24694c764203a13ebc40cdfeb').read_bytes())
@@ -60,6 +60,11 @@ def direct():
     source = verified('ymt/ort_infer.py','7867ca96f2a87a8c58966b452ee2a7d2e811c35fb03c4e732e53946781ef0f03')
     exec(compile(source.read_bytes(), str(source), 'exec'), adapter.__dict__)
     sessions = adapter.make_sessions(ROOT/'ymt', threads=4)
+    return adapter, sessions, vocab
+
+
+def direct(context=None):
+    adapter, sessions, vocab = context or runtime()
 
     def predict(x, rate, folder):
         audio = resample(x.mean(axis=1), rate, vocab['sample_rate'])
