@@ -17,6 +17,9 @@ def audible_entry(x,rate=RATE):
     threshold=max(typical*.08,.0005)
     active=rms>threshold
     regular=np.flatnonzero(np.convolve(active.astype(int),np.ones(4,dtype=int),'valid')>=3)
+    # A qualifying window can start with one silent frame. Anchor it to
+    # the first active frame before tracing back through a quiet attack.
+    regular=regular+(~active[regular])
     # A short count-in click matters too; require a strong rise with a second
     # above-floor frame, so isolated low-level electrical ticks are rejected.
     clicks=np.flatnonzero((rms[:-1]>threshold*2.5)&(rms[1:]>threshold*.8))

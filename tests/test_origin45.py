@@ -3,6 +3,24 @@ import numpy as np
 from backend import beat_origin
 
 class Origin45Test(unittest.TestCase):
+    def test_entry_at_frame_boundary(self):
+        for rate in (16000, 44100):
+            for ms in (80, 100, 1000, 1200):
+                with self.subTest(rate=rate, ms=ms):
+                    t=np.arange(rate*2)/rate
+                    x=np.where(t>=ms/1000, .1*np.sin(2*np.pi*220*t), 0)
+                    info=beat_origin.estimate(x, rate=rate)
+                    self.assertEqual(info['firstSignal'], ms/1000)
+                    self.assertEqual(info['autoApply'], ms>=100)
+                    self.assertEqual(info['offset'], (ms-10)/1000 if ms>=100 else 0)
+
+    def test_entry_preserves_quiet_attack_and_skips_isolated_tick(self):
+        x=np.zeros(32000)
+        x[100]=.5
+        x[15680:16000]=.005
+        x[16000:]=.1
+        self.assertEqual(beat_origin.audible_entry(x), .98)
+
     def test_leading_silence_and_band_entry(self):
         r=16000;t=np.arange(r*5)/r
         voice=np.where(t>=1,.08*np.sin(2*np.pi*220*t),0)
@@ -42,11 +60,11 @@ class Origin45Test(unittest.TestCase):
             app.pool.submit(lambda:None).result(timeout=20)
             state=c.get(url).json
             self.assertEqual(state['status'],'ready',state)
-            self.assertAlmostEqual(state['score']['offset'],.99,delta=.04)
-            self.assertAlmostEqual(state['detectedStart']['firstSignal'],1,delta=.04)
+            self.assertEqual(state['score']['offset'],.99)
+            self.assertEqual(state['detectedStart']['firstSignal'],1)
             self.assertEqual((root/response.json['id']/'input').read_bytes(),blob)
             pulse=c.get(url+'/pulse').json
-            self.assertAlmostEqual(pulse['origin']['offset'],.99,delta=.04)
+            self.assertEqual(pulse['origin']['offset'],.99)
         finally:
             app.pool.submit(lambda:None).result(timeout=20);app.root=old
             app.shutil.rmtree(root)
