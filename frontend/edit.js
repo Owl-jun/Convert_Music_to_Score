@@ -1,6 +1,7 @@
 function edit(project,url,source){
   const panel=$('editor')
   let score=structuredClone(source),part=0,index=0,chord=0
+  const beat=source.divisions||4
   const undo=[],redo=[]
   function change(fn){
     undo.push(structuredClone(score));redo.length=0
@@ -8,7 +9,7 @@ function edit(project,url,source){
   }
   function draw(){
     panel.innerHTML=`<h2>이벤트 편집</h2>
-    <p>한 박은 4칸입니다. 시작은 0부터, 음높이는 MIDI 번호로 입력하세요. 빈 구간은 쉼표로 채웁니다. 아래 악보와 PDF는 저장 후 갱신됩니다.</p>
+    <p>한 박은 ${beat}칸입니다. 시작은 0부터, 음높이는 MIDI 번호로 입력하세요. 빈 구간은 쉼표로 채웁니다. 아래 악보와 PDF는 저장 후 갱신됩니다.</p>
     <label>BPM <input id="bpm" type="number"></label>
     <label>박자 <input id="meter" type="number">/4</label><hr>
     <select aria-label="파트" id="part"></select>
@@ -24,7 +25,7 @@ function edit(project,url,source){
     $('part').value=part
     $('part').onchange=e=>{part=+e.target.value;index=0;draw()}
     const pitch=p=>p==null?'쉼표':score.mode==='drums'?({35:'어쿠스틱 킥',36:'킥',38:'스네어',40:'전자 스네어',42:'닫힌 햇',44:'페달 햇',46:'열린 햇',43:'하이 플로어 탐',48:'하이 미들 탐',52:'차이나',53:'라이드 벨',55:'스플래시',57:'크래시 2',59:'라이드 2',41:'플로어 탐',45:'로우 탐',47:'미들 탐',50:'하이 탐',49:'크래시',51:'라이드'})[p]:'C C# D D# E F F# G G# A A# B'.split(' ')[p%12]+(Math.floor(p/12)-1)
-    const position=t=>(Math.floor(t/(score.meter*4))+1)+'마디 '+(1+t%(score.meter*4)/4)+'박'
+    const position=t=>(Math.floor(t/(score.meter*beat))+1)+'마디 '+(1+t%(score.meter*beat)/beat)+'박'
     notes.forEach((n,i)=>$('events').add(new Option(position(n.t)+' · '+[n.p,...(n.extra||[])].map(pitch).join(' '),i)))
     $('events').value=index
     $('events').onchange=e=>{index=+e.target.value;draw()}
@@ -66,7 +67,7 @@ function edit(project,url,source){
     }
     function listen(player,tick){
       for(const a of document.querySelectorAll('audio'))a.pause()
-      player.currentTime=(score.offset||0)+tick*15/score.bpm
+      player.currentTime=(score.offset||0)+tick*60/(beat*score.bpm)
       player.play()
     }
     if(notes.length&&['drums','guitar','bass','keysBP','keysMT'].includes(score.mode)){
@@ -82,7 +83,7 @@ function edit(project,url,source){
       $('listen').onclick=()=>{
         const player=note.source==='vocals'?$('stems').querySelector('audio')||$('mix'):$('mix')
         for(const a of document.querySelectorAll('audio'))a.pause()
-        player.currentTime=(score.offset||0)+note.t*15/score.bpm
+        player.currentTime=(score.offset||0)+note.t*60/(beat*score.bpm)
         player.play()
       }
     }
@@ -110,7 +111,7 @@ function edit(project,url,source){
       $('extra').onchange=e=>change(()=>notes[index].extra=e.target.value.split(',').filter(x=>x.trim()).map(Number))
     }
     function add(p){
-      change(()=>{index=notes.length;notes.push({t:Math.max(0,...notes.map(n=>n.t+n.d)),d:4,p})})
+      change(()=>{index=notes.length;notes.push({t:Math.max(0,...notes.map(n=>n.t+n.d)),d:beat,p})})
     }
     button(actions,'음표 추가',()=>add(score.mode==='drums'?38:score.mode==='bass'?40:score.mode?60:part?69:45))
     button(actions,'쉼표 추가',()=>add(null))

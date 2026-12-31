@@ -145,7 +145,7 @@ def build(path,bpm,meter,offset=0,words=None,key_id=None,guitar_output=None,exte
         samples=stems.read_wave(native)[round(offset*44100):]
         evidence=drumtrack.high_attacks(samples,44100)
         attacks=drumtrack.supplement(attacks,evidence,44100)
-    hits=drumtrack.quantize(attacks,step)
+    drum_beat,hits=drumtrack.project(attacks,step)
     if performance is not None:
         origin=round(offset*RATE)
         performance.update(sampleRate=RATE,drumStartSample=origin,separated=separated,
@@ -204,7 +204,9 @@ def build(path,bpm,meter,offset=0,words=None,key_id=None,guitar_output=None,exte
         if mode=='guitar':
             metadata.update(instrumentScope='combined',review_required=True)
         return dict(**metadata,mode=mode,keyEstimate=key,keyId=key_id,diatonic=list(degrees),separated=separated,
-                    guitarDetected=guitar_output is not None,extended=extended,bpm=bpm,meter=meter,offset=offset,length=length,parts=parts,
+                    guitarDetected=guitar_output is not None,extended=extended,bpm=bpm,meter=meter,offset=offset,
+                    divisions=drum_beat if mode=='drums' else 4,
+                    length=length*drum_beat//4 if mode=='drums' else length,parts=parts,
                     chords=chords if mode in ('lead','guitar','piano') else [])
     display=vocal.annotate(melody,words,bpm,offset) if separated else melody
     return dict(lead=sheet('lead',[part('Melody',display)]),

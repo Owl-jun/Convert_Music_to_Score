@@ -17,7 +17,12 @@ def balanced_page_breaks(system_count, max_rows):
     return {i*base+min(i,extra) for i in range(1,pages)}
 
 def musicxml(s,max_rows=None):
-    bar=s['meter']*4
+    beat=s.get('divisions',4)
+    bar=s['meter']*beat
+    types={beat*4:'whole',beat*2:'half',beat:'quarter',beat//2:'eighth',beat//4:'16th'}
+    if beat==8: types[1]='32nd'
+    dotted={beat*3:'half',beat*3//2:'quarter',beat*3//4:'eighth'}
+    if beat==8: dotted[3]='16th'
     parts=[(i,p) for i,p in enumerate(s['parts']) if p['visible']]
     if not parts:
         raise ValueError('파트를 선택하세요')
@@ -38,6 +43,19 @@ def musicxml(s,max_rows=None):
         if c['label']!=previous or c['t']%bar==0:
             marks[c['t']]=c['label']
         previous=c['label']
+    def duration(cursor,end):
+        limit=min(end-cursor,bar-cursor%bar)
+        if marks:
+            limit=next((j for j in range(1,limit) if cursor+j in marks),limit)
+        within=cursor%beat
+        # Expose beat boundaries for syncopations. Use one dotted
+        # value for a complete subdivision instead of short ties.
+        if within: limit=min(limit,beat-within)
+        d=next(v for v in types if v<=limit and cursor%bar%v==0)
+        if mode and limit in dotted and (not within or limit==beat-within):
+            d=limit
+        return d
+
     xml='<score-partwise version="4.0"><part-list>'
     piano=mode=='piano' and len(parts)==2
     if piano: xml+='<part-group type="start" number="1"><group-symbol>brace</group-symbol><group-barline>yes</group-barline></part-group>'
@@ -48,8 +66,16 @@ def musicxml(s,max_rows=None):
     for i,p in parts:
         xml+=f'<part id="P{i}">'
         cursor=0
-        short={n['t']:n['d'] for n in p['notes'] if n['d'] in (1,2) and n['p'] is not None
-               and n['t']%n['d']==0}
+        # Beam the actual printed fragments, including both sides of a tie.
+        short={}
+        for note in p['notes']:
+            if note['p'] is None: continue
+            pos=note['t']
+            finish=pos+note['d']
+            while pos<finish:
+                span=duration(pos,finish)
+                if span<beat: short[pos]=span
+                pos+=span
         ends={t+d:d for t,d in short.items()}
         for n in sorted(p['notes'],key=lambda n:n['t'])+[dict(t=((length+bar-1)//bar)*bar,d=0,p=None)]:
             if n['t']<cursor:
@@ -67,15 +93,12 @@ def musicxml(s,max_rows=None):
                         if mode=='drums': sign,line='percussion',3
                         clefxml=f'<sign>{sign}</sign><line>{line}</line>'
                         if mode in ('bass','guitar'): clefxml+='<clef-octave-change>-1</clef-octave-change>'
-                        xml+=f'<attributes><divisions>4</divisions>{signature}<time><beats>{bar//4}</beats><beat-type>4</beat-type></time><clef>{clefxml}</clef></attributes>'
+                        xml+=f'<attributes><divisions>{beat}</divisions>{signature}<time><beats>{bar//beat}</beats><beat-type>4</beat-type></time><clef>{clefxml}</clef></attributes>'
                     if i==parts[0][0] and cursor in marks:
                         xml+=f'<direction placement="above"><direction-type><words font-weight="bold" font-size="14">{escape(marks[cursor])}</words></direction-type></direction>'
-                    limit=min(end-cursor,bar-cursor%bar)
-                    if marks:
-                        limit=next((j for j in range(1,limit) if cursor+j in marks),limit)
-                    d=next(v for v in [16,8,4,2,1] if v<=limit and cursor%bar%v==0)
-                    if mode and m is not None and cursor%4==0 and limit in (6,12): d=limit
-                    if mode and m is None and cursor%bar==0 and limit==bar:
+                    within=cursor%beat
+                    d=duration(cursor,end)
+                    if mode and m is None and cursor%bar==0 and end-cursor>=bar and not any(cursor+j in marks for j in range(1,bar)):
                         xml+=f'<note><rest measure="yes"/><duration>{bar}</duration></note></measure>'
                         cursor+=bar
                         continue
@@ -84,18 +107,20 @@ def musicxml(s,max_rows=None):
                     if m is not None:
                         if cursor>initial: ties.append('stop')
                         if cursor+d<end: ties.append('start')
-                    kind={16:'whole',12:'half',8:'half',6:'quarter',4:'quarter',2:'eighth',1:'16th'}[d]
+                    kind=types.get(d) or dotted[d]
                     beam=''
                     if mode and cursor in short and m is not None and short[cursor]==d:
-                        left=ends.get(cursor) if cursor%4 else None
-                        right=short.get(cursor+d) if (cursor+d)%4 else None
+                        left=ends.get(cursor) if within else None
+                        right=short.get(cursor+d) if (cursor+d)%beat else None
                         if left or right:
-                            label='continue' if left and right else ('end' if left else 'begin')
-                            beam=f'<beam number="1">{label}</beam>'
-                            if d==1:
-                                label=('continue' if left==right==1 else 'begin' if right==1 else
-                                       'end' if left==1 else 'forward hook' if right else 'backward hook')
-                                beam+=f'<beam number="2">{label}</beam>'
+                            for level in range(1,4):
+                                bound=beat/(2**(level-1))
+                                if d>=bound: break
+                                prev=left and left<bound
+                                after=right and right<bound
+                                label=('continue' if prev and after else 'begin' if after else
+                                       'end' if prev else 'forward hook' if right else 'backward hook')
+                                beam+=f'<beam number="{level}">{label}</beam>'
                     for k,pitch in enumerate([m]+(n.get('extra',[]) if m is not None else [])):
                         if pitch is not None:
                             if mode=='drums':
@@ -109,7 +134,7 @@ def musicxml(s,max_rows=None):
                                 body=f'<pitch><step>{step}</step><alter>{alt}</alter><octave>{octave}</octave></pitch>'
                         xml+='<note>'+('<chord/>' if k else '')+f'{body}<duration>{d}</duration>'
                         xml+=''.join(f'<tie type="{t}"/>' for t in ties)+f'<type>{kind}</type>'
-                        if d in (6,12): xml+='<dot/>'
+                        if d in dotted: xml+='<dot/>'
                         if mode=='drums' and pitch in (42,44,49,51,52,53,55,57,59): xml+='<notehead>x</notehead>'
                         if mode=='drums' and pitch==46: xml+='<notehead>circle-x</notehead>'
                         if not k: xml+=beam

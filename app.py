@@ -281,19 +281,22 @@ def validate(s):
     mode=s.get('mode')
     check(mode is None or mode in (sheets.MODES|sheets.EXPERIMENTS))
     check(isinstance(s['parts'],list) and len(s['parts'])==(sheets.MODES|sheets.EXPERIMENTS).get(mode,2))
-    number(s.get('length',1),1,5000)
+    beat=s.get('divisions',4)
+    check(type(beat)==int and (beat==4 or (mode=='drums' and beat==8)))
+    maximum=5000*beat//4
+    number(s.get('length',1),1,maximum)
     for c in s.get('chords',[]):
         number(c['t'],0,5000)
         check(re.fullmatch(r'[A-G][#b]?(?:maj|min|dim|aug|sus|m|add)?[0-9]{0,2}(?:/[A-G][#b]?)?|[?]|N[.]C[.]',c['label']))
     for p in s['parts']:
         check(isinstance(p['name'],str) and 0<len(p['name'])<=20 and type(p['visible'])==bool)
-        check(isinstance(p['notes'],list) and len(p['notes'])<=5000)
+        check(isinstance(p['notes'],list) and len(p['notes'])<=maximum)
         for n in p['notes']:
             if 'lyric' in n:
                 check(mode=='lead' and isinstance(n['lyric'],str) and len(n['lyric'])<=48 and
                       all(ord(c)>=32 for c in n['lyric']))
-            number(n['t'],0,5000)
-            number(n['d'],1,5000-n['t'])
+            number(n['t'],0,maximum)
+            number(n['d'],1,maximum-n['t'])
             if n['p'] is not None: number(n['p'],21,108)
             check(isinstance(n.get('extra',[]),list) and len(n.get('extra',[]))<=(len(sheets.KIT)-1 if mode=='drums' else 87 if mode in ('keysBP','keysMT') else 5))
             if mode=='drums' and n.get('extra'):

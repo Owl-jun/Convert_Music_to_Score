@@ -23,7 +23,9 @@ class DrumTokens(unittest.TestCase):
         s=drum_ai.project(model,120)
         app.validate(s)
         xml=notation.musicxml(s)
-        self.assertEqual(xml.count('<unpitched>'),9)
+        # Unconfirmed low toms are suppressed in the score, retained in evidence.
+        self.assertEqual(xml.count('<unpitched>'),7)
+        self.assertEqual(len(s['parts'][0]['notes'][0]['evidence']),9)
         self.assertIn('circle-x',xml)
         self.assertEqual(model[-1]['pitch'],99)
         self.assertEqual(list(drum_ai.pairs([.1,.15],[.05,.145])),[(0,0),(1,1)])

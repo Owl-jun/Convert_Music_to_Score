@@ -55,18 +55,28 @@ def compare(model,signal):
 
 def project(model,bpm):
     groups={}
+    beat,ticks=drumtrack.grid([(n['start'],n['pitch'],1) for n in model],30/bpm,align=False)
     for i,n in enumerate(model):
         if n['pitch'] in KIT:
-            groups.setdefault(round(n['start']*bpm/15),[]).append(i)
+            groups.setdefault(ticks[i],[]).append(i)
     notes=[]
     for tick,indices in sorted(groups.items()):
-        pitches=sorted({model[i]['pitch'] for i in indices})
+        pitches={model[i]['pitch'] for i in indices}
+        kicks=pitches & {35,36}
+        toms=pitches & {41,43,45}
+        if kicks and toms:
+            # Preserve both only with independent, close acoustic support.
+            supported={model[i]['pitch'] for i in indices
+                       if abs(model[i].get('acousticStart',-1)-model[i]['start'])<=.03}
+            if not (supported & kicks and supported & toms):
+                pitches-=kicks if supported & toms else toms
+        pitches=sorted(pitches)
         notes.append(dict(t=tick,d=1,p=pitches[0],extra=pitches[1:],rawIndices=indices,
                           evidence=[dict(pitch=model[i]['pitch'],start=model[i]['start'],
                                          peer=model[i].get('acousticStart')) for i in indices],
                           matched=sum('acousticStart' in model[i] for i in indices)))
-    return dict(mode='drums',meter=4,bpm=bpm,offset=0,experimental=True,
-                parts=[dict(name='YourMT3+ review',visible=True,notes=notes)])
+    return dict(mode='drums',meter=4,bpm=bpm,offset=0,experimental=True,divisions=beat,
+                parts=[dict(name='YourMT3+ review',visible=True,notes=drumtrack.space_hits(notes,beat))])
 
 
 def run(folder,bpm):
