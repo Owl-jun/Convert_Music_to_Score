@@ -5,33 +5,123 @@ function edit(project,url,source){
   const references=new Map()
   let review=null,auditionEvents=null,cymbalRate=null
   const undo=[],redo=[]
+  let gap=null,voice=0,follow=false,saving=false
+  window.scoreDirty=false
+  const canvas=scoreCanvas(url,project,()=>score,(p,i,blank,k)=>{
+    if(!score.parts[p]||(!blank&&!score.parts[p].notes[i]))return
+    part=p;gap=blank;voice=k
+    if(!blank)index=i
+    draw()
+  },shortcut)
+  const kit=[35,36,41,45,43,38,40,47,48,50,44,42,46,51,53,49,55,57,59,52]
+  function currentNote(){return score.parts[part].notes[index]}
+  function navigate(delta){
+    const notes=score.parts[part].notes
+    const order=notes.map((n,i)=>i).sort((a,b)=>notes[a].t-notes[b].t)
+    if(!order.length)return
+    let next=order.indexOf(index)+delta
+    if(gap)next=delta>0?order.filter(i=>notes[i].t<gap.t).length:order.filter(i=>notes[i].t<gap.t).length-1
+    index=order[Math.max(0,Math.min(order.length-1,next))]
+    gap=null;voice=0;follow=true;draw()
+  }
+  function transpose(delta){
+    const n=currentNote()
+    if(gap||n?.p==null)return
+    const pitches=[n.p,...(n.extra||[])]
+    const old=pitches[voice]
+    if(old==null)return
+    const next=score.mode==='drums'?kit[kit.indexOf(old)+Math.sign(delta)]:old+delta
+    if(next==null||next<21||next>108||pitches.includes(next))return
+    change(()=>{if(voice)n.extra[voice-1]=next;else n.p=next})
+  }
+  function insert(duration){
+    const notes=score.parts[part].notes
+    const n=currentNote()
+    const t=gap?.t??(n?n.t+n.d:0)
+    const after=notes.filter(v=>v.t>=t).sort((a,b)=>a.t-b.t)[0]
+    const d=Math.min(duration??beat,after?after.t-t:Infinity,gap?.d??Infinity)
+    if(d<1){$('notice').textContent='빈 쉼표를 선택하거나 앞 음표를 줄여 주세요.';return}
+    const p=n?.p??(score.mode==='drums'?38:score.mode==='bass'?40:60)
+    change(()=>{
+      notes.push({t,d,p});notes.sort((a,b)=>a.t-b.t)
+      index=notes.findIndex(v=>v.t===t);voice=0;follow=true
+    })
+  }
+  function length(d){
+    if(gap)return insert(d)
+    const n=currentNote()
+    if(!n||!Number.isInteger(d)||d<1)return
+    if(score.parts[part].notes.some(v=>v.t>n.t&&v.t<n.t+d)){
+      $('notice').textContent='다음 음표와 겹칩니다.';return
+    }
+    change(()=>n.d=d)
+  }
+  function rest(){
+    const n=currentNote()
+    if(gap||!n)return
+    change(()=>{
+      n.p=n.p==null?(score.mode==='drums'?38:score.mode==='bass'?40:60):null
+      delete n.extra;delete n.lyric;voice=0
+    })
+  }
+  function play(){
+    const audio=$('mix')
+    if(!audio.paused){audio.pause();return}
+    const t=gap?.t??currentNote()?.t??0
+    audio.currentTime=Math.max(0,(score.offset||0)+(score.bassAlignment?.shift||0)+t*60/(beat*score.bpm))
+    audio.play().catch(()=>{})
+  }
+  function shortcut(e){
+    if(e.isComposing||e.altKey||saving||$('studio').hidden)return
+    const key=e.key.toLowerCase()
+    if(e.ctrlKey||e.metaKey){
+      if(key==='s'){e.preventDefault();document.activeElement?.blur();$('saveScore')?.click()}
+      if(e.target.closest?.('input,select,textarea'))return
+      if(key==='z'||key==='y'){e.preventDefault();$(key==='y'||e.shiftKey?'redo':'undo')?.click()}
+      return
+    }
+    if(e.target.closest?.('input,select,textarea,button,a,audio,summary'))return
+    const fn={arrowleft:()=>navigate(-1),arrowright:()=>navigate(1),
+      arrowup:()=>transpose(e.shiftKey?12:1),arrowdown:()=>transpose(e.shiftKey?-12:-1),
+      ' ':play,delete:()=>$('deleteEvent')?.click(),'0':rest,n:()=>insert(),
+      '.':()=>toggleDot()}[key]
+    if(fn){e.preventDefault();fn()}
+    else if(/^[2-7]$/.test(key)){e.preventDefault();length(beat*2**(+key-5))}
+  }
+  function toggleDot(){
+    const d=currentNote()?.d
+    if(!gap&&d)length(d%3===0?d*2/3:d*1.5)
+  }
   function change(fn){
+    if(saving)return
     references.clear();review=null
     undo.push(structuredClone(score));redo.length=0
-    fn();draw()
+    fn();gap=null;draw();canvas.update()
   }
   function draw(){
-    panel.innerHTML=`<h2>이벤트 편집</h2>
-    <p>한 박은 ${beat}칸입니다. 시작은 0부터, 음높이는 MIDI 번호로 입력하세요. 빈 구간은 쉼표로 채웁니다. 아래 악보와 PDF는 저장 후 갱신됩니다.</p>
+    const side=panel.parentElement,oldScroll=side.scrollTop
+    panel.innerHTML=`<h2>악보 속성</h2>
+    <div class="fields">
     <label>BPM <input id="bpm" type="number"></label>
-    <label>박자 <input id="meter" type="number">/4</label><hr>
+    <label>박자 <input id="meter" type="number">/4</label></div>
     <select aria-label="파트" id="part"></select>
     <label>이름 <input id="name" maxlength="20"></label>
     <label><input type="checkbox" id="visible"> 악보 포함</label><br>
-    <select aria-label="이벤트" id="events"></select><br>
-    <label>시작<input id="t" type="number"></label>
+    <hr><h2 id="selection"></h2><select aria-label="이벤트" id="events"></select>
+    <div class="fields"><label>시작 칸<input id="t" type="number"></label>
     <label>길이<input id="d" type="number"></label>
-    <label>음높이<input id="p" type="number" placeholder="쉼표"></label><div id="actions"></div><hr>`
+    <label>MIDI<input id="p" type="number" placeholder="쉼표"></label></div>
+    <small>한 박 ${beat}칸 · 시작은 0부터</small><div id="actions"></div>`
     const selected=score.parts[part],notes=selected.notes
     index=Math.max(0,Math.min(index,notes.length-1))
     score.parts.forEach((p,i)=>$('part').add(new Option(p.name,i)))
     $('part').value=part
-    $('part').onchange=e=>{part=+e.target.value;index=0;draw()}
+    $('part').onchange=e=>{part=+e.target.value;index=0;voice=0;gap=null;follow=true;draw()}
     const pitch=p=>p==null?'쉼표':score.mode==='drums'?({35:'어쿠스틱 킥',36:'킥',38:'스네어',40:'전자 스네어',42:'닫힌 햇',44:'페달 햇',46:'열린 햇',43:'하이 플로어 탐',48:'하이 미들 탐',52:'차이나',53:'라이드 벨',55:'스플래시',57:'크래시 2',59:'라이드 2',41:'플로어 탐',45:'로우 탐',47:'미들 탐',50:'하이 탐',49:'크래시',51:'라이드'})[p]:'C C# D D# E F F# G G# A A# B'.split(' ')[p%12]+(Math.floor(p/12)-1)
     const position=t=>(Math.floor(t/(score.meter*beat))+1)+'마디 '+(1+t%(score.meter*beat)/beat)+'박'
     notes.forEach((n,i)=>$('events').add(new Option(position(n.t)+' · '+[n.p,...(n.extra||[])].map(pitch).join(' '),i)))
     $('events').value=index
-    $('events').onchange=e=>{index=+e.target.value;draw()}
+    $('events').onchange=e=>{index=+e.target.value;voice=0;gap=null;follow=true;draw()}
     function field(target,k){
       const el=$(k)
       el.value=target[k]??''
@@ -334,23 +424,73 @@ function edit(project,url,source){
     }
     button(actions,'음표 추가',()=>add(score.mode==='drums'?38:score.mode==='bass'?40:score.mode?60:part?69:45))
     button(actions,'쉼표 추가',()=>add(null))
-    button(actions,'이벤트 삭제',()=>notes.length&&change(()=>notes.splice(index,1)))
-    for(const [label,from,to] of [['실행 취소',undo,redo],['다시 실행',redo,undo]]){
-      button(panel,label,()=>{if(from.length){references.clear();review=null;to.push(score);score=from.pop();draw()}})
+    if(!event?.extra?.[voice-1])voice=0
+    const name=gap?'빈 쉼표':event?pitch(voice?event.extra[voice-1]:event.p):'음표 없음'
+    $('selection').textContent=name+((gap||event)?' · '+position((gap||event).t):'')
+    const tools=$('tools')
+    tools.replaceChildren()
+    function tool(id,text,title,fn,disabled=false,active=false){
+      const b=document.createElement('button')
+      b.id=id;b.textContent=text;b.title=title;b.setAttribute('aria-label',title.split(' · ')[0])
+      b.disabled=disabled;b.className=active?'active':''
+      b.onclick=()=>{b.blur();fn()};tools.append(b)
+      return b
     }
-    button(panel,'저장',async()=>{
+    function historyMove(from,to){
+      if(from.length&&!saving){references.clear();review=null;gap=null;voice=0;to.push(score);score=from.pop();draw();canvas.update()}
+    }
+    const divide=()=>tools.append(document.createElement('i'))
+    tool('undo','↶','실행 취소 · Ctrl+Z',()=>historyMove(undo,redo),!undo.length)
+    tool('redo','↷','다시 실행 · Ctrl+Y',()=>historyMove(redo,undo),!redo.length)
+    divide()
+    tool('prevNote','‹','이전 음표 · ←',()=>navigate(-1))
+    tool('playNote','▶','선택 위치 재생 또는 정지 · Space',play)
+    tool('nextNote','›','다음 음표 · →',()=>navigate(1))
+    divide()
+    for(const [key,label] of [[7,'온음표'],[6,'2분음표'],[5,'4분음표'],[4,'8분음표'],[3,'16분음표'],[2,'32분음표']]){
+      const d=beat*2**(key-5)
+      if(d<1)continue
+      const b=tool('value'+key,'',label+' · '+key,()=>length(d),false,!gap&&event?.d===d)
+      b.innerHTML=noteIcon(key)
+    }
+    tool('dot','•','부점 · .',toggleDot,!event||!!gap,!!event&&event.d%3===0)
+    tool('rest','쉼표','쉼표 전환 · 0',rest,!event||!!gap)
+    divide()
+    tool('lower','−','음 낮추기 · ↓',()=>transpose(-1),!!gap||event?.p==null)
+    tool('raise','+','음 높이기 · ↑',()=>transpose(1),!!gap||event?.p==null)
+    tool('insert','음표 삽입','음표 삽입 · N',()=>insert())
+    tool('deleteEvent','삭제','이벤트 삭제 · Delete',()=>change(()=>{notes.splice(index,1);voice=0}),!!gap||!event)
+    if(gap){
+      for(const k of ['t','d','p'])$(k).disabled=true
+      $('t').value=gap.t;$('d').value=gap.d;$('p').value=''
+      $('events').selectedIndex=-1
+      actions.replaceChildren()
+      button(actions,'이 쉼표에 음표 넣기',()=>insert())
+    }
+    const notice=document.createElement('span');notice.id='notice';notice.setAttribute('role','status')
+    window.scoreDirty=JSON.stringify(source)!==JSON.stringify(score)
+    notice.textContent=window.scoreDirty?'저장 전 변경 사항':'저장됨'
+    tools.append(notice)
+    tool('saveScore','저장','저장 · Ctrl+S',async()=>{
+      if(saving)return
+      saving=true
+      $('saveScore').disabled=true
+      notice.textContent='저장 중…'
       try{
         const result=await api(url,'PATCH',{revision:project.revision,score})
+        if(!notice.isConnected)return
         project.revision=result.revision
         $('title').textContent=project.title+' · v'+result.revision
         Object.assign(source,structuredClone(score))
+        window.scoreDirty=false
+        canvas.saved()
         refresh(url,result.revision,score.mode)
         $('notice').textContent='저장 완료'
-      }catch(e){$('notice').textContent=e.message}
+      }catch(e){notice.textContent=e.message}
+      finally{saving=false;if(notice.isConnected)$('saveScore').disabled=false}
     })
-    const notice=document.createElement('p');notice.id='notice'
-    notice.textContent=JSON.stringify(source)===JSON.stringify(score)?'':'저장 전 변경 사항'
-    panel.append(notice)
+    side.scrollTop=oldScroll
+    canvas.select(part,index,gap,follow);follow=false
   }
   draw()
 }

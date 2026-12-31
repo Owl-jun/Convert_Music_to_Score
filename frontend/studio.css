@@ -1,0 +1,96 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{--ink:#202536;--muted:#687187;--line:#dce0e9;--accent:#5748d6;--pale:#edeaff}
+body{margin:0;background:#f2f4f9;color:var(--ink);font:14px/1.5 "Segoe UI","Malgun Gothic",sans-serif;display:flex;flex-direction:column;overflow-wrap:anywhere}
+h1,h2,h3,p{margin:0}h2{font-size:17px}h3{font-size:15px;margin:28px 0 12px}
+button,a,input,select{font:inherit;color:inherit;max-width:100%;border-radius:6px;border:1px solid var(--line);background:white;padding:7px 10px;min-height:35px;vertical-align:middle}
+button,a,summary{cursor:pointer;font-weight:600;text-decoration:none}
+button:hover:not(:disabled),a:hover{background:var(--pale);color:#4536bf}
+:focus-visible{outline:2px solid #8277f7;outline-offset:2px}
+button:disabled{opacity:.35;cursor:default}
+input[type=checkbox]{min-height:0;width:16px;height:16px;accent-color:var(--accent)}
+input[type=number]{width:78px;font-variant-numeric:tabular-nums}
+audio{width:100%;height:36px;vertical-align:middle}
+#mast{order:-3;display:flex;align-items:center;gap:16px;height:56px;padding:0 20px;background:#191e30;color:white}
+#mast h1{display:flex;align-items:center;font-size:17px;letter-spacing:-.4px;gap:4px;white-space:nowrap}
+#mast h1 b{font-weight:400;color:#c7c9e5}#mast svg{margin-right:6px}
+#mast button{color:#e4e6f6;border-color:#44495a;background:#2b3043;font-size:13px;white-space:nowrap}
+#mast button:hover{background:#444965}
+#title{flex:1;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-weight:600}
+#library,#sources,#studio>section:last-child{margin:26px auto;background:white;border:1px solid var(--line);border-radius:12px;width:min(960px,94%);padding:24px}
+#library h2{font-size:24px}#library form{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0}
+#upload input{flex:1;min-width:180px;padding:14px;border:1px dashed #aaaadd;background:#f7f8ff}
+#library details{padding:12px 0;border-bottom:1px solid var(--line)}
+#library small,small,#description,#notice,#renderState{color:var(--muted);font-size:12px}
+#list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:10px}
+#list button{text-align:left;padding:16px;background:#f7f8fc}
+#list button:before{content:'';display:inline-block;width:8px;height:8px;background:var(--accent);border-radius:50%;margin-right:10px}
+#msg{padding:8px 3%;color:#8d4515;order:-1}#msg:empty{display:none}
+#msg button{margin-left:12px}
+#studio{order:-2;min-width:0}
+#transport,#tools,#foot,#variants{display:flex;align-items:center;gap:5px}
+#transport,#tools,#foot{background:#fff;border-bottom:1px solid var(--line);padding:8px 16px}
+#transport{min-height:54px;flex-wrap:wrap}
+#variants{flex:1;min-width:0;overflow:auto}
+#variants button,#tools button,#foot button{border:0;white-space:nowrap;flex-shrink:0}
+#variants button{font-size:13px;color:#61687d}
+#variants button.active,#tools button.active{color:var(--accent);background:var(--pale)}
+#mix{width:clamp(210px,22vw,340px)}
+#pdf{font-size:12px;white-space:nowrap}#pdfStatus{font-size:11px}
+#tools{gap:3px;flex-wrap:wrap;min-height:52px;box-shadow:0 1px 4px #2434540a;position:relative;z-index:1}
+#tools i{width:1px;height:21px;margin:0 6px;background:var(--line)}
+#tools button{height:34px;min-width:34px;padding:0 9px;display:inline-flex;align-items:center;justify-content:center;font-size:13px}
+#tools :is(#undo,#redo,#lower,#raise,#prevNote,#nextNote,#dot){font:22px/1 "Segoe UI Symbol",sans-serif}
+#tools #playNote{color:var(--accent);background:#f2f0ff}
+#tools #deleteEvent{color:#ad3744}
+#notice{margin-left:auto;padding:0 8px}
+#tools #saveScore,#generate,#upload button{background:var(--accent);color:white;border:0;padding:8px 20px}
+#tools #saveScore:hover,#generate:hover,#upload button:hover{background:#4636b6}
+#workspace{display:grid;grid-template-columns:minmax(0,1fr) 328px;height:calc(100dvh - 164px);min-height:480px}
+#paper{min-width:0;display:flex;flex-direction:column;background:#dfe3ec}
+#preview{border:0;display:block;width:100%;height:0;flex:1}
+#foot{border-top:1px solid var(--line);padding:4px 12px}
+#renderState{margin-right:auto}#foot button{font-size:14px;min-height:30px}
+aside{min-width:0;overflow:auto;background:#fff;border-left:1px solid var(--line);padding:18px;scrollbar-width:thin}
+#editor h2{font-size:15px;margin-bottom:10px}
+#selection{color:var(--accent)}
+#editor label{font-size:12px;font-weight:600;color:#596176}
+#editor select{width:100%;margin:5px 0}
+#editor #events{margin:0 0 10px;background:#f6f7fb}
+#editor #name{width:48%;margin:5px}
+.fields{display:flex;gap:8px;flex-wrap:wrap}
+.fields label{flex:1;min-width:0}
+.fields input[type=number]{display:block;width:100%;color:var(--ink);font-size:14px}
+.fields:has(#meter) input{display:inline-block;width:57%;padding:5px}
+#editor hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+#actions{margin:10px -2px 0;font-size:13px}
+#actions button{margin:3px 2px;padding:6px 9px}
+#actions p,#description{font-size:12px;color:var(--muted);margin:9px 2px}
+fieldset{border:1px solid var(--line);border-radius:8px;padding:9px;margin:14px 0}
+legend{font-weight:700}#description{border-top:1px solid var(--line);padding-top:12px}
+#sources audio{margin:8px 0 16px}
+#bandOptions>*{margin:8px 4px}#bandOptions p,#library small{display:block;color:var(--muted)}
+#bandOptions label{display:inline-block}#bandOptions button{margin:4px}
+#studio>section:last-child:has(#bandOptions[hidden]){display:none}
+@media(max-width:1050px){
+  #workspace{grid-template-columns:minmax(0,1fr) 290px}
+  #transport #variants{flex-basis:100%}
+  #transport #mix{flex:1}
+}
+@media(max-width:760px){
+  #mast{padding:0 10px;gap:6px;height:auto;min-height:50px;flex-wrap:wrap}
+  #mast h1{font-size:15px;margin-right:auto}#mast button{padding:5px 8px;font-size:12px}
+  #title:not(:empty){order:4;flex-basis:100%;font-size:12px;padding-bottom:5px}
+  #transport,#tools{padding:5px 7px}
+  #transport #mix{min-width:120px;width:40%}
+  #workspace{display:block;height:auto;min-height:0}
+  #paper{height:46dvh;min-height:290px}
+  #tools i{display:none}#tools button{min-width:32px;padding:0 7px}
+  #tools #saveScore{padding:6px 14px}
+  #foot{padding:2px 5px}#renderState{font-size:11px}
+  aside{overflow:visible;padding:14px}
+  #library,#sources,#studio>section:last-child{padding:14px;margin:14px auto}
+  #editor{display:flex;flex-direction:column}
+  #selection,#events,.fields:has(#t),#editor>small{order:-1}
+  #editor>br{display:none}
+}

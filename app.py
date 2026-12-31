@@ -383,6 +383,24 @@ def drum_review(uid):
     except ValueError:
         return {'error':'기준 타격의 저역 신호가 약하거나 동시타격입니다. 다른 음을 선택해 주세요.'},400
 
+@app.post('/projects/<uuid:uid>/draft')
+def draft(uid):
+    body=request.get_json()
+    if not isinstance(body,dict) or not isinstance(body.get('score'),dict): abort(400)
+    score=body['score']
+    with lock:
+        state=read(root/str(uid))
+        if state['status']!='ready' or state['revision']!=body.get('revision'): abort(409)
+        mode=score.get('mode')
+        if mode is not None and (not isinstance(mode,str) or mode not in state.get('variants',{})): abort(400)
+        original=state['variants'][mode] if mode else state['score']
+        if score.get('keyEstimate')!=original.get('keyEstimate'): abort(400)
+    try:
+        validate(score)
+        return notation.render(score,state['title'],True),200,{'Cache-Control':'no-store'}
+    except (TypeError,ValueError,KeyError,AttributeError):
+        return {'error':'입력값과 음표 겹침을 확인하세요.'},400
+
 @app.get('/projects/<uuid:uid>/<name>')
 def asset(uid,name):
     d=root/str(uid)

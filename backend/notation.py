@@ -16,7 +16,7 @@ def balanced_page_breaks(system_count, max_rows):
     base,extra=divmod(system_count,pages)
     return {i*base+min(i,extra) for i in range(1,pages)}
 
-def musicxml(s,max_rows=None):
+def musicxml(s,max_rows=None,interactive=False):
     beat=s.get('divisions',4)
     bar=s['meter']*beat
     types={beat*4:'whole',beat*2:'half',beat:'quarter',beat//2:'eighth',beat//4:'16th'}
@@ -82,7 +82,8 @@ def musicxml(s,max_rows=None):
                 if span<beat and pos%beat+span<=beat: short[pos]=span
                 pos+=span
         ends={t+d:d for t,d in short.items()}
-        for n in sorted(p['notes'],key=lambda n:n['t'])+[dict(t=((length+bar-1)//bar)*bar,d=0,p=None)]:
+        indexed=sorted(enumerate(p['notes']),key=lambda item:item[1]['t'])
+        for index,n in indexed+[(-1,dict(t=((length+bar-1)//bar)*bar,d=0,p=None))]:
             if n['t']<cursor:
                 raise ValueError('같은 파트에 겹치는 음표가 있습니다')
             for end,m in ((n['t'],None),(n['t']+n['d'],n['p'])):
@@ -103,8 +104,10 @@ def musicxml(s,max_rows=None):
                         xml+=f'<direction placement="above"><direction-type><words font-weight="bold" font-size="14">{escape(marks[cursor])}</words></direction-type></direction>'
                     within=cursor%beat
                     d=duration(cursor,end,m is not None)
+                    target=f'event-{i}-{index}' if initial==n['t'] and end>initial else f'gap-{i}-{cursor}'
                     if mode and m is None and cursor%bar==0 and end-cursor>=bar and not any(cursor+j in marks for j in range(1,bar)):
-                        xml+=f'<note><rest measure="yes"/><duration>{bar}</duration></note></measure>'
+                        ref=f' id="{target}-{cursor}-0-{bar}"' if interactive else ''
+                        xml+=f'<note{ref}><rest measure="yes"/><duration>{bar}</duration></note></measure>'
                         cursor+=bar
                         continue
                     body='<rest/>'
@@ -137,7 +140,8 @@ def musicxml(s,max_rows=None):
                                 if fifths==-6 and pitch%12==11: step,alt='C',-1
                                 octave=pitch//12-1+int(step=='C' and alt==-1)
                                 body=f'<pitch><step>{step}</step><alter>{alt}</alter><octave>{octave}</octave></pitch>'
-                        xml+='<note>'+('<chord/>' if k else '')+f'{body}<duration>{d}</duration>'
+                        ref=f' id="{target}-{cursor}-{k}-{d}"' if interactive else ''
+                        xml+=f'<note{ref}>'+('<chord/>' if k else '')+f'{body}<duration>{d}</duration>'
                         xml+=''.join(f'<tie type="{t}"/>' for t in ties)+f'<type>{kind}</type>'
                         if d in dotted: xml+='<dot/>'
                         if mode=='drums' and pitch in (42,44,49,51,52,53,55,57,59): xml+='<notehead>x</notehead>'
@@ -184,7 +188,7 @@ def render(s,title,preview=False):
             family=tk.registerTextFontFile('C:/Windows/Fonts/malgun.ttf')
             if family: tk.setOptions(dict(fontText=family,lyricSize=3.2))
         max_rows=6 if s.get('mode')=='piano' and sum(bool(p.get('visible')) for p in s['parts'])==2 else 8
-        xml=musicxml(s,max_rows)
+        xml=musicxml(s,max_rows,interactive=preview)
         if s.get('mode'): tk.setOptions(dict(breaks='encoded' if '<print ' in xml else 'auto',spacingSystem=7,mnumInterval=1))
         tk.setOptions(dict(pageWidth=2100,pageHeight=2970,pageMarginTop=180,pageMarginBottom=100,header='none',footer='none',scale=40,justifyVertically=bool(s.get('mode')),justificationMaxVertical=.85))
         if not tk.loadData(xml):
@@ -193,7 +197,7 @@ def render(s,title,preview=False):
         pages=[tk.renderToSVG(i) for i in range(1,tk.getPageCount()+1)]
         while s.get('mode') and max_rows>1 and not all(staff_lines_fit(svg) for svg in pages):
             max_rows-=1
-            if not tk.loadData(musicxml(s,max_rows)):
+            if not tk.loadData(musicxml(s,max_rows,interactive=preview)):
                 raise ValueError('MusicXML layout failed')
             pages=[tk.renderToSVG(i) for i in range(1,tk.getPageCount()+1)]
         html="""<!doctype html><meta charset=utf-8><style>@page{size:A4;margin:0}body{margin:0}

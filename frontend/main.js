@@ -1,5 +1,13 @@
 const $=id=>document.getElementById(id)
 let current, timer
+$('libraryLink').onclick=()=>$('library').scrollIntoView()
+$('setupLink').onclick=()=>$('bandOptions').scrollIntoView()
+function leaveEditor(){
+  return !window.scoreDirty||confirm('저장하지 않은 변경 사항을 버리고 이동할까요?')
+}
+window.addEventListener('beforeunload',e=>{
+  if(window.scoreDirty){e.preventDefault();e.returnValue=''}
+})
 for(const [i,name] of 'C Db D Eb E F Gb G Ab A Bb B C C# D Eb E F F# G G# A Bb B'.split(' ').entries()){
   $('keyId').add(new Option(name+(i<12?' major':' minor'),i))
 }
@@ -26,12 +34,18 @@ async function list(){
 }
 for(const form of [$('upload'),$('keyboard'),$('drumAI')])form.onsubmit=async e=>{
   e.preventDefault()
+  if(!leaveEditor())return
+  window.scoreDirty=false
   $('msg').textContent='전송 중…'
   const p=await api(form.id==='upload'?'/projects':'/'+form.id,'POST',new FormData(e.target))
   e.target.reset()
   list();openProject(p.id)
 }
 async function openProject(id){
+  if(!leaveEditor())return
+  window.scoreDirty=false
+  window.stopEditing?.()
+  $('tools').replaceChildren()
   clearTimeout(timer)
   current='/projects/'+id
   const url=current
@@ -57,6 +71,8 @@ async function openProject(id){
     return
   }
   $('studio').hidden=false
+  $('setupLink').hidden=!!(p.keyboard||p.drumAI)
+  window.scrollTo(0,0)
   $('title').textContent=p.title+' · v'+p.revision
   $('mix').src=url+'/mix.wav'
   $('low').src=url+'/0.wav'
@@ -97,6 +113,7 @@ async function openProject(id){
       '쌍 (정확도 미측정). 검토할 엔진을 선택하세요. 16분 격자에서 동시음은 합치고 길이는 다음 시작점까지 제한합니다.'
     for(const [mode,label] of [['keysBP',k.basicInput+' · Basic Pitch'],['keysMT','YourMT3+ · 직접 분석']]){
       button($('variants'),label,()=>{
+        if(!leaveEditor())return
         $('pdf').hidden=false
         refresh(url,p.revision,mode)
         edit(p,url,p.variants[mode])
@@ -176,16 +193,20 @@ async function openProject(id){
     (base.keyId==null?'추정 조성 · ':'지정 조성 · ')+key.name+'  /  '+key.notes.join(' '):('keyEstimate' in base?'조성 미확인 · 조성을 직접 지정할 수 있습니다.':'기존 악보 · 다시 생성하면 조성을 분석합니다.'))
   if(base.diatonic?.length)$('measurement').append(document.createElement('br'),'다이아토닉 코드 · '+base.diatonic.join('  '))
   $('generate').onclick=async()=>{
+    if(!leaveEditor())return
     const bassEngine=$('bassEngine').value
     const experimental=bassEngine==='performance'
     if(experimental&&!$('useAI').checked)throw Error('연주 검출은 악기 분리를 켜 주세요.')
     if(p.variants&&!experimental&&!confirm('다섯 악보의 편집 내용을 교체합니다. 원본 대역 악보는 유지됩니다.'))return
     const next=await api(url+'/sheets','POST',{bassEngine,extended:$('extended').checked,useAI:$('useAI').checked,keyId:$('keyId').value===''?null:+$('keyId').value,bpm:+$('tempo').value,meter:+$('beats').value,offset:+$('offset').value,revision:p.revision,replace:!!p.variants&&!experimental})
     if(next.id&&next.id!==id)list()
+    window.scoreDirty=false
     openProject(next.id||id)
   }
   const modes={lead:['멜로디 + 코드','보컬 음역의 주선율 후보와 장·단3화음'],piano:['피아노','양손 편곡 · 실제 건반 연주 미채보'],drums:['드럼','자동 추정 · 킥 36, 스네어 38, 하이햇 42 · 플로어 탐 41, 로우 탐 45, 미들 탐 47, 하이 탐 50, 크래시 49, 라이드 51 · 검토 필요'],bass:['베이스','저역 단음 추정 · 실제 소리는 한 옥타브 아래'],guitar:['기타','통합 기타 후보 · 실제 소리는 한 옥타브 아래'],original:['원본 대역','대역별 검출 결과']}
   function show(mode){
+    if(!leaveEditor())return
+    for(const el of $('variants').querySelectorAll('button'))el.classList.toggle('active',el.textContent===modes[mode][0])
     $('description').textContent=modes[mode].join(' · ')
     if(mode==='drums'&&p.variants.drums.separated)$('description').append(' · 열린 햇 46, 크래시 49, 라이드 51은 드럼 교정에서 심벌 후보 찾기로 검토하세요.')
     if(mode==='bass'){
@@ -217,6 +238,7 @@ function refresh(url,revision,mode){
   $('pdfStatus').textContent=''
   $('pdf').onclick=async e=>{
     e.preventDefault()
+    if(window.scoreDirty){$('pdfStatus').textContent='변경 사항을 먼저 저장하세요.';return}
     const {href,download}=e.currentTarget
     $('pdfStatus').textContent='PDF 생성 중…'
     try{
@@ -230,6 +252,7 @@ function refresh(url,revision,mode){
       $('pdfStatus').textContent='PDF 다운로드 시작'
     }catch(err){$('pdfStatus').textContent=err.message}
   }
+  $('preview').removeAttribute('srcdoc')
   $('preview').src=url+'/preview'+query
 }
 list()
