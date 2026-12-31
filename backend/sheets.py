@@ -4,7 +4,7 @@ import numpy as np
 from .audio import RATE
 
 from .tonality import ROOTS,histogram,key_for,triad,make_key,diatonic
-from . import bass as bass_model
+from . import bass as bass_model, drum_review
 from . import stems,vocal,harmony as chord_analysis,drumtrack,guitar as guitar_model
 DRUMS={36:('F',4),38:('C',5),42:('G',5),41:('G',4),45:('A',4),47:('D',5),50:('E',5),49:('A',5),51:('F',5)}
 KIT={**DRUMS,35:('F',4),40:('C',5),43:('B',4),48:('D',5),44:('D',4),
@@ -120,7 +120,8 @@ def build(path,bpm,meter,offset=0,words=None,key_id=None,guitar_output=None,exte
         bass_audio=track('bass')
         melody=vocal.lead_line(track('vocals'),melody_line(backing,step),step)
         bass=bass_line(bass_audio,step)
-        percussion=track('drums')
+        full_drums=stems.read_wave(path.parent/'drums.wav')
+        percussion=full_drums[round(offset*RATE):][:len(x)]
         x=backing+.4*bass_audio
     else:
         melody=melody_line(x,step)
@@ -209,10 +210,15 @@ def build(path,bpm,meter,offset=0,words=None,key_id=None,guitar_output=None,exte
                     length=length*drum_beat//4 if mode=='drums' else length,parts=parts,
                     chords=chords if mode in ('lead','guitar','piano') else [])
     display=vocal.annotate(melody,words,bpm,offset) if separated else melody
+    drums=sheet('drums',[part('Drums',hits)])
+    if separated:
+        changes=drum_review.apply_to_new_score(full_drums,drums)
+        if performance is not None:
+            performance.update(drumCorrection=drums['drumCorrection'],drumChanges=changes)
     return dict(lead=sheet('lead',[part('Melody',display)]),
                 piano=sheet('piano',piano_arrangement(melody,bass)),
                 bass=sheet('bass',[part('Bass',bass_part)]),
-                drums=sheet('drums',[part('Drums',hits)]),
+                drums=drums,
                 guitar=sheet('guitar',[part('Guitar',guitar)]))
 
 

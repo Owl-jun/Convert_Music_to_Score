@@ -4,7 +4,7 @@ import uuid
 import shutil
 import numpy as np
 import app
-from backend import audio, drum_review, drumtrack
+from backend import audio, drum_review, drumtrack, sheets
 
 
 def fixture():
@@ -24,6 +24,25 @@ def fixture():
 
 
 class Review(unittest.TestCase):
+    def test_new_sheets_correct_only_separated_score(self):
+        x,_=fixture()
+        d=app.root.parent/('review-sheets-'+str(uuid.uuid4()))
+        d.mkdir()
+        try:
+            for name in ('mix','drums','vocals','other','bass'):
+                audio.save(d/(name+'.wav'),x[:128000] if name in ('mix','drums') else np.zeros(128000))
+            perf={}
+            score=sheets.build(d/'mix.wav',120,4,.25,words=[],performance=perf)['drums']
+            notes=score['parts'][0]['notes']
+            self.assertEqual([(n['t'],n['p']) for n in notes],[(i*16,36) for i in range(4)])
+            self.assertEqual(notes[-1]['autoKick']['before'],41)
+            self.assertEqual(perf['drumChanges'][0]['index'],3)
+            self.assertIn(41,[n['pitch'] for n in perf['drums']])
+            self.assertNotIn('drumCorrection',sheets.build(d/'mix.wav',120,4,.25)['drums'])
+            json.dumps(perf,allow_nan=False)
+        finally:
+            shutil.rmtree(d)
+
     def test_repeat_and_protections(self):
         x,s=fixture()
         before=json.dumps(s)

@@ -8,6 +8,8 @@ sys.path.insert(0,'tests')
 from test_drum_review import fixture
 from werkzeug.serving import make_server
 x,s=fixture()
+from backend.drum_review import apply_to_new_score
+apply_to_new_score(x,s)
 app.root=app.root.parent/('review-browser-'+str(uuid.uuid4()))
 d=app.root/str(uuid.uuid4())
 d.mkdir(parents=True)
@@ -32,6 +34,13 @@ try{
   await page.goto('http://127.0.0.1:'+port)
   await click('Review')
   await click('드럼')
+  await click('자동 교정 1개 검토·복원')
+  await click('전체 선택·해제')
+  await click('선택한 타격 복원')
+  assert.equal(await page.locator('#p').inputValue(),'41')
+  await click('실행 취소')
+  assert.equal(await page.locator('#p').inputValue(),'36')
+  await click('다시 실행')
   await click('교정 후보 찾기')
   await page.getByText(/교정 후보 1개/).waitFor()
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=360))

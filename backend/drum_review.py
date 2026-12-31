@@ -1,4 +1,4 @@
-"""Read-only, song-local kick/tom comparisons. Scores are similarities, not probabilities."""
+"""Song-local kick/tom comparisons. Scores are similarities, not probabilities."""
 import numpy as np
 from .audio import RATE
 
@@ -61,7 +61,9 @@ def suggest(x, score, anchors=None):
             hits[index] = (bass.pop(), n['t'], fp)
     if not anchors.keys() <= hits.keys():
         raise ValueError('Unusable reference')
-    refs = list(anchors) if anchors else [i for i,(p,_,f) in hits.items() if p==36 and f[2]<.48]
+    refs = list(anchors) if anchors else [
+        i for i,(p,_,f) in hits.items()
+        if p==36 and f[2]<.48 and not notes[i].get('autoKick')]
     if not refs:
         return []
     features = np.array([hits[i][2][0] for i in refs])
@@ -106,4 +108,17 @@ def suggest(x, score, anchors=None):
                             reason='sample' if anchors else 'pattern',
                             similarity=round(best,3), reference=k, referenceTime=hits[k][2][3],
                             support=len(matches)))
+    return changes
+
+
+def apply_to_new_score(x, score):
+    """Run one pass over unedited kit labels, preserving timing and other voices."""
+    changes = suggest(x, score)
+    notes = score['parts'][0]['notes']
+    for c in changes:
+        n = notes[c['index']]
+        pitches = sorted(c['after'] if p==c['before'] else p
+                         for p in [n['p'], *n.get('extra', [])])
+        n.update(p=pitches[0], extra=pitches[1:], autoKick=dict(c, tick=n['t']))
+    score['drumCorrection'] = 'pattern-v1'
     return changes

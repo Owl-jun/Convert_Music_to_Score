@@ -92,8 +92,21 @@ function edit(project,url,source){
     if(score.mode==='drums'&&score.separated&&notes.length){
       const box=document.createElement('fieldset')
       box.style.minWidth='0'
-      box.innerHTML='<legend>킥·탐 교정 실험</legend><p>기준을 지정하지 않으면 다른 3마디 이상에서 같은 박에 반복된 킥과 탐을 비교합니다. 직접 확인한 타격을 기준으로 지정하면 그 음색만 비교합니다.</p>'
+      box.innerHTML='<legend>킥·탐 교정</legend><p>기준을 지정하지 않으면 다른 3마디 이상에서 같은 박에 반복된 킥과 탐을 비교합니다. 직접 확인한 타격을 기준으로 지정하면 그 음색만 비교합니다.</p>'
       actions.append(box)
+      if(score.drumCorrection){
+        const restore=[]
+        notes.forEach((n,i)=>{
+          const c=n.autoKick
+          const sounds=[n.p,...(n.extra||[])]
+          if(c?.tick===n.t&&[41,45].includes(c.before)&&sounds.includes(36)&&
+             !sounds.some(p=>[35,41,43,45].includes(p))){
+            restore.push({...c,index:i,before:36,after:c.before,reason:'restore'})
+          }
+        })
+        if(restore.length)button(box,'자동 교정 '+restore.length+'개 검토·복원',()=>{review=restore;draw()})
+        else box.append('킥으로 자동 교정된 타격이 없습니다.')
+      }
       const low=[event.p,...(event.extra||[])].filter(p=>[35,36,41,43,45].includes(p))
       if(low.length===1&&[36,41,45].includes(low[0])){
         for(const p of [36,41,45])button(box,'이 음을 '+pitch(p)+' 기준으로',()=>{
@@ -119,7 +132,8 @@ function edit(project,url,source){
       })
       box.append(status)
       if(review){
-        status.textContent='교정 후보 '+review.length+'개 · 유사도는 정답 확률이 아닙니다. 적용 후 저장하세요.'
+        const restoring=review[0]?.reason==='restore'
+        status.textContent=(restoring?'원래 탐으로 복원할 타격을 선택하세요.':'교정 후보 '+review.length+'개')+' · 유사도는 정답 확률이 아닙니다. 적용 후 저장하세요.'
         if(review.length){
           const list=document.createElement('div')
           list.style.cssText='max-height:17rem;overflow:auto'
@@ -143,7 +157,7 @@ function edit(project,url,source){
             const all=checks.every(c=>c.checked)
             checks.forEach(c=>c.checked=!all)
           })
-          button(box,'선택 적용',()=>{
+          button(box,restoring?'선택한 타격 복원':'선택 적용',()=>{
             const selected=review.filter((_,i)=>checks[i].checked)
             if(!selected.length)return
             change(()=>{
@@ -151,6 +165,7 @@ function edit(project,url,source){
                 const n=notes[c.index]
                 const sounds=[n.p,...(n.extra||[])].map(p=>p===c.before?c.after:p).sort((a,b)=>a-b)
                 n.p=sounds[0];n.extra=sounds.slice(1)
+                delete n.autoKick
               }
               index=selected[0].index
             })
