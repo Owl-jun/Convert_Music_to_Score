@@ -46,6 +46,32 @@ function edit(project,url,source){
     }
     const actions=$('actions')
     const event=notes[index]
+    if(score.bassEngine==='performance'){
+      const alignment=score.bassAlignment
+      const result=document.createElement('p')
+      const reason={sparse:'타격 근거가 부족합니다.',unstable:'곡 전체의 박 위치가 일정하지 않아 BPM과 구간별 템포를 확인해야 합니다.',weak:'일괄 보정의 근거가 약합니다.',collision:'같은 칸에 겹치는 음이 늘어납니다.'}
+      if(alignment){
+        result.textContent=alignment.reason==='aligned'
+          ?'생성 기준 '+alignment.bpm+' BPM · 드럼 기준점 '+(alignment.shift>0?'+':'')+Math.round(alignment.shift*1000)+'ms · 베이스 격자 오차 중앙값 '+alignment.medianBeforeMs+' → '+alignment.medianAfterMs+'ms'
+          :'기존 박 위치 유지 · '+reason[alignment.reason]
+      }else{
+        button(actions,'드럼 기준 베이스 재정렬',async()=>{
+          try{
+            if(JSON.stringify(source)!==JSON.stringify(score))throw Error('저장 전 수정이 있어 재정렬을 건너뛰었습니다.')
+            const data=await api(url+'/bass-alignment.json')
+            if(!actions.isConnected)return
+            if(data.revision!==project.revision)throw Error('저장본이 변경됐습니다. 다시 열어 주세요.')
+            if(data.alignment.reason!=='aligned'){result.textContent=reason[data.alignment.reason];return}
+            change(()=>{
+              selected.notes=data.notes
+              score.bassAlignment=data.alignment
+              index=Math.max(0,data.notes.findIndex(n=>n.rawIndex===event?.rawIndex))
+            })
+          }catch(e){result.textContent=e.message}
+        })
+      }
+      actions.append(result)
+    }
     if(score.bassEngine==='performance' && event?.rawIndex!=null){
       const info=document.createElement('p')
       info.textContent='편집 전 타격 번호 '+event.rawIndex+(event.collisions?.length?' · 같은 칸에 추가 타격 '+event.collisions.join(', '):'')
@@ -71,7 +97,8 @@ function edit(project,url,source){
     function listen(player,tick){
       auditionEvents?.abort()
       for(const a of document.querySelectorAll('audio'))a.pause()
-      player.currentTime=(score.offset||0)+tick*60/(beat*score.bpm)
+      const shift=score.bassAlignment?.bpm===score.bpm?score.bassAlignment.shift:0
+      player.currentTime=Math.max(0,(score.offset||0)+shift+tick*60/(beat*score.bpm))
       player.play()
     }
     function audition(player,seconds){

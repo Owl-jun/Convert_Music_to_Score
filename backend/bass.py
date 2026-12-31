@@ -106,13 +106,13 @@ def detect(x):
     return notes
 
 
-def project(raw,bpm,offset=0):
+def project(raw,bpm,offset=0,shift=0.):
     unit=15/bpm
     notes=[]
     for i,n in enumerate(raw):
         if n['end']<=offset: continue
-        t=max(0,round((n['start']-offset)/unit))
-        end=round((n['end']-offset)/unit)
+        t=max(0,round((n['start']-offset-shift)/unit))
+        end=round((n['end']-offset-shift)/unit)
         if notes:
             prev=notes[-1]
             if prev['t']==t:
@@ -121,3 +121,38 @@ def project(raw,bpm,offset=0):
             prev['d']=min(t-prev['t'],prev['d'])
         notes.append(dict(t=t,d=max(1,end-t),p=n['pitch'],rawIndex=i))
     return notes
+
+
+def aligned_project(raw,bpm,offset,attacks):
+    """Use the drum grid only if it stays stable and also fits bass onsets."""
+    from .drumtrack import grid_shift
+    unit=15/bpm
+    original=project(raw,bpm,offset)
+    starts=np.array([n['start']-offset for n in raw if n['start']>=offset])
+    pulses=np.sort([t/RATE for t,p,_ in attacks if p in (36,38)])
+    info=dict(shift=0.,reason='sparse',bpm=bpm)
+    if len(starts)<12 or len(pulses)<24 or np.ptp(pulses)<unit*32:
+        return original,info
+    shift=grid_shift(attacks,unit*RATE)/RATE
+    # Test the proposed phase in each quarter independently. A drifting
+    # tempo or conflicting sections must not trigger a global correction.
+    phases=np.exp(2j*np.pi*(pulses-shift)/unit)
+    regions=[np.mean(section) for section in np.array_split(phases,4)]
+    if any(abs(z)<.65 or abs(np.angle(z))>2*np.pi*.14 for z in regions):
+        return original,dict(info,reason='unstable')
+    def error(seconds):
+        delta=starts-seconds
+        return np.abs(delta-np.rint(delta/unit)*unit)
+    before,after=error(0),error(shift)
+    # A phase near the wrap boundary can fit the neighbouring subdivision
+    # almost as well. Do not move the majority of already placed attacks.
+    retained=np.mean(np.rint(starts/unit)==np.rint((starts-shift)/unit))
+    if (abs(shift)<.08*unit or abs(shift)>.47*unit or
+        retained<.55 or after.mean()>.8*before.mean() or np.mean(after<before)<.65):
+        return original,dict(info,reason='weak')
+    updated=project(raw,bpm,offset,shift)
+    if len(updated)<len(original):
+        return original,dict(info,reason='collision')
+    return updated,dict(info,reason='aligned',shift=shift,
+                        medianBeforeMs=round(float(np.median(before))*1000,1),
+                        medianAfterMs=round(float(np.median(after))*1000,1))

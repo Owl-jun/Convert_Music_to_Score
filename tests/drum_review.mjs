@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 const win=process.platform==='win32'
 const server=spawn(win?'.venv/Scripts/python.exe':'.venv/bin/python',['-c',`
-import app,sys,uuid
+import app,sys,uuid,json,hashlib
 sys.path.insert(0,'tests')
 from test_drum_review import fixture
 from werkzeug.serving import make_server
@@ -22,7 +22,15 @@ for name in ('mix','drums','0','1'): app.audio.save(d/(name+'.wav'),x)
 (d/'separation.txt').touch()
 (d/'cymbals-v1.json').write_text('[{"start":0.25,"pitch":46},{"start":2.25,"pitch":51}]')
 lead=dict(s,mode='lead',parts=[dict(name='Lead',visible=True,notes=[])])
-app.write(d,dict(title='Review',revision=1,status='ready',detectedBpm=120,score=lead,variants=dict(lead=lead,drums=s)))
+from test_bass_timing import fixture as bass_fixture
+from backend import bass
+raw,hits=bass_fixture()
+kit=[dict(sample=t+10400,pitch=p,strength=w) for t,p,w in hits]
+data=json.dumps(dict(bass=raw,drums=kit,drumStartSample=10400,sampleRate=16000,bassEngine=bass.ENGINE,bassSource='test')).encode()
+snapshot='performance-'+hashlib.sha256(data).hexdigest()+'.json'
+(d/snapshot).write_bytes(data)
+low=dict(s,mode='bass',bpm=105,offset=.65,bassEngine='performance',parts=[dict(name='Bass',visible=True,notes=bass.project(raw,105,.65))])
+app.write(d,dict(title='Review',revision=1,status='ready',detectedBpm=120,score=lead,performanceFile=snapshot,variants=dict(lead=lead,drums=s,bass=low)))
 server=make_server('127.0.0.1',0,app.app,threaded=True)
 print(server.server_port,flush=True)
 server.serve_forever()
@@ -83,6 +91,23 @@ try{
   await click('이 음을 플로어 탐 기준으로')
   await click('교정 후보 찾기')
   await page.getByText(/직접 지정/).waitFor()
+  await click('베이스')
+  await page.locator('#events').selectOption('2')
+  assert.equal(await page.locator('#t').inputValue(),'13')
+  await click('드럼 기준 베이스 재정렬')
+  await page.getByText(/드럼 기준점/).waitFor()
+  assert.equal(await page.locator('#t').inputValue(),'12')
+  await click('실행 취소')
+  assert.equal(await page.locator('#t').inputValue(),'13')
+  await click('다시 실행')
+  await click('저장')
+  await page.getByText('저장 완료',{exact:true}).waitFor()
+  await page.reload()
+  await click('Review')
+  await click('베이스')
+  await page.getByText(/드럼 기준점/).waitFor()
+  await page.locator('#events').selectOption('2')
+  assert.equal(await page.locator('#t').inputValue(),'12')
   console.log('Review, compare, apply, undo, save, reopen and reference OK')
 }finally{
   await browser?.close()

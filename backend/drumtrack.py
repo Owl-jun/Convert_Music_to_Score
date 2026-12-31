@@ -143,12 +143,18 @@ def supplement(events,evidence,rate):
     return result
 
 
+def grid_shift(events,tick):
+    """Shared 16th-note phase, in the same units as the input timestamps."""
+    if not events: return 0.
+    phase=np.average([np.exp(2j*np.pi*t/tick) for t,_,_ in events],weights=[w for _,_,w in events])
+    return float(np.angle(phase)*tick/(2*np.pi)) if abs(phase)>.45 else 0.
+
+
 def grid(events,step,align=True):
     """Refine only stable same-instrument runs, leaving other hits on sixteenths."""
     if not events: return 4,[]
     tick=step/2
-    phase=np.average([np.exp(2j*np.pi*t/tick) for t,_,_ in events],weights=[w for _,_,w in events])
-    shift=np.angle(phase)*tick/(2*np.pi) if align and abs(phase)>.45 else 0.
+    shift=grid_shift(events,tick) if align else 0.
     positions=[max(0.,(t-shift)/tick) for t,_,_ in events]
     coarse=[round(v) for v in positions]
     fine=[2*i for i in coarse]

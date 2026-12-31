@@ -133,7 +133,6 @@ def build(path,bpm,meter,offset=0,words=None,key_id=None,guitar_output=None,exte
     if bass_engine=='performance':
         if not separated: raise ValueError('연주 검출에는 악기 분리가 필요합니다.')
         raw_bass=bass_model.detect(stems.read_wave(path.parent/'bass.wav'))
-        bass_part=bass_model.project(raw_bass,bpm,offset)
         if performance is not None:
             performance.update(bass=raw_bass,bassSource='HDemucs bass.wav',
                                bassEngine=bass_model.ENGINE)
@@ -147,6 +146,9 @@ def build(path,bpm,meter,offset=0,words=None,key_id=None,guitar_output=None,exte
         evidence=drumtrack.high_attacks(samples,44100)
         attacks=drumtrack.supplement(attacks,evidence,44100)
     drum_beat,hits=drumtrack.project(attacks,step)
+    if bass_engine=='performance':
+        bass_part,alignment=bass_model.aligned_project(raw_bass,bpm,offset,attacks)
+        if performance is not None: performance['bassAlignment']=alignment
     if performance is not None:
         origin=round(offset*RATE)
         performance.update(sampleRate=RATE,drumStartSample=origin,separated=separated,
@@ -200,6 +202,7 @@ def build(path,bpm,meter,offset=0,words=None,key_id=None,guitar_output=None,exte
         metadata={}
         if mode=='bass':
             metadata.update(bassEngine=bass_engine,review_required=True)
+            if bass_engine=='performance': metadata['bassAlignment']=alignment
         if mode=='piano':
             metadata.update(provenance='arrangement',transcriptionStatus='not_run',review_required=True)
         if mode=='guitar':
