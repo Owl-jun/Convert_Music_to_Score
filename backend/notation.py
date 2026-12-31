@@ -43,11 +43,16 @@ def musicxml(s,max_rows=None):
         if c['label']!=previous or c['t']%bar==0:
             marks[c['t']]=c['label']
         previous=c['label']
-    def duration(cursor,end):
+    def duration(cursor,end,sounding=True):
         limit=min(end-cursor,bar-cursor%bar)
         if marks:
             limit=next((j for j in range(1,limit) if cursor+j in marks),limit)
         within=cursor%beat
+        # A single syncopated eighth can span a weak beat inside a pair.
+        # Keep the middle of 4/4, barlines, rests and longer syncopations clear.
+        if (mode=='bass' and sounding and bar in (8,16) and cursor%8==3
+                and end-cursor==limit==2):
+            return 2
         # Expose beat boundaries for syncopations. Use one dotted
         # value for a complete subdivision instead of short ties.
         if within: limit=min(limit,beat-within)
@@ -74,7 +79,7 @@ def musicxml(s,max_rows=None):
             finish=pos+note['d']
             while pos<finish:
                 span=duration(pos,finish)
-                if span<beat: short[pos]=span
+                if span<beat and pos%beat+span<=beat: short[pos]=span
                 pos+=span
         ends={t+d:d for t,d in short.items()}
         for n in sorted(p['notes'],key=lambda n:n['t'])+[dict(t=((length+bar-1)//bar)*bar,d=0,p=None)]:
@@ -97,7 +102,7 @@ def musicxml(s,max_rows=None):
                     if i==parts[0][0] and cursor in marks:
                         xml+=f'<direction placement="above"><direction-type><words font-weight="bold" font-size="14">{escape(marks[cursor])}</words></direction-type></direction>'
                     within=cursor%beat
-                    d=duration(cursor,end)
+                    d=duration(cursor,end,m is not None)
                     if mode and m is None and cursor%bar==0 and end-cursor>=bar and not any(cursor+j in marks for j in range(1,bar)):
                         xml+=f'<note><rest measure="yes"/><duration>{bar}</duration></note></measure>'
                         cursor+=bar

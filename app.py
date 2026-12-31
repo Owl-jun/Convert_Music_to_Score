@@ -389,10 +389,22 @@ def asset(uid,name):
     with lock:
         s=read(d)
         if s['status']!='ready': abort(409)
-        if name in ('bass.json','bass-alignment.json') and s.get('variants',{}).get('bass',{}).get('bassEngine')=='performance':
+        if name in ('bass.json','bass-alignment.json','bass-review.json') and s.get('variants',{}).get('bass',{}).get('bassEngine')=='performance':
             snapshot=s.get('performanceFile','')
             if not re.fullmatch(r'performance-[0-9a-f]{64}\.json',snapshot): abort(404)
             perf=json.loads((d/snapshot).read_bytes())
+            if name=='bass-review.json':
+                from backend import bass_review
+                score=s['variants']['bass']
+                if not (d/'bass.wav').is_file(): abort(404)
+                if score.get('bassAlignment',{})!=perf.get('bassAlignment',{}):
+                    from backend import bass
+                    origin=perf['drumStartSample']
+                    attacks=[(h['sample']-origin,h['pitch'],h['strength']) for h in perf['drums']]
+                    _,expected=bass.aligned_project(perf['bass'],score['bpm'],score['offset'],attacks)
+                    if expected!=score.get('bassAlignment'): abort(409)
+                changes=bass_review.suggest(stems.read_wave(d/'bass.wav'),perf['bass'],score)
+                return dict(revision=s['revision'],changes=changes),200,{'Cache-Control':'no-store'}
             if name=='bass-alignment.json':
                 from backend import bass
                 score=s['variants']['bass']

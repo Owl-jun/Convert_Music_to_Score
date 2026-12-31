@@ -25,6 +25,12 @@ lead=dict(s,mode='lead',parts=[dict(name='Lead',visible=True,notes=[])])
 from test_bass_timing import fixture as bass_fixture
 from backend import bass
 raw,hits=bass_fixture()
+import numpy as np
+start=.65+200.4/7
+raw.append(dict(start=start,end=start+8/7,pitch=40,periodicity=.98))
+time=np.arange(32*16000)/16000-start
+wave=(.15*np.sin(2*np.pi*82*time)+.04*np.sin(2*np.pi*328*time))*np.where(time<4/7,.4,1)
+app.audio.save(d/'bass.wav',wave)
 kit=[dict(sample=t+10400,pitch=p,strength=w) for t,p,w in hits]
 data=json.dumps(dict(bass=raw,drums=kit,drumStartSample=10400,sampleRate=16000,bassEngine=bass.ENGINE,bassSource='test')).encode()
 snapshot='performance-'+hashlib.sha256(data).hexdigest()+'.json'
@@ -108,6 +114,16 @@ try{
   await page.getByText(/드럼 기준점/).waitFor()
   await page.locator('#events').selectOption('2')
   assert.equal(await page.locator('#t').inputValue(),'12')
+  await click('쉼표·연타 검토')
+  await page.getByText(/연타 2개로 분리/).click()
+  await click('선택한 베이스 수정 적용')
+  assert.equal(await page.locator('#d').inputValue(),'4')
+  await click('실행 취소')
+  assert.equal(await page.locator('#d').inputValue(),'8')
+  await click('같은 음 연타로 분리')
+  assert.equal(await page.locator('#d').inputValue(),'4')
+  await click('저장')
+  await page.getByText('저장 완료',{exact:true}).waitFor()
   console.log('Review, compare, apply, undo, save, reopen and reference OK')
 }finally{
   await browser?.close()

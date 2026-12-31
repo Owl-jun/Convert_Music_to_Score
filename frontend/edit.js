@@ -71,6 +71,69 @@ function edit(project,url,source){
         })
       }
       actions.append(result)
+      function splitBass(i,cuts){
+        const n=notes[i],edges=[n.t,...cuts,n.t+n.d]
+        const pieces=edges.slice(0,-1).map((t,j)=>{
+          const part={...n,t,d:edges[j+1]-t}
+          if(j){delete part.rawIndex;delete part.collisions}
+          return part
+        })
+        notes.splice(i,1,...pieces)
+      }
+      if(event?.p!=null&&event.d>1){
+        const label=document.createElement('label'),cut=document.createElement('input')
+        cut.type='number';cut.min=1;cut.max=event.d-1
+        cut.value=Math.min(event.d-1,beat-event.t%beat)
+        label.append('시작 후 ',cut,'칸에서')
+        actions.append(label)
+        button(actions,'같은 음 연타로 분리',()=>{
+          const k=Number(cut.value)
+          if(Number.isInteger(k)&&k>0&&k<event.d)change(()=>splitBass(index,[event.t+k]))
+          else result.textContent='음표 길이 안에서 분리할 칸을 선택하세요.'
+        })
+      }
+      const reviewBox=document.createElement('div')
+      button(actions,'쉼표·연타 검토',async()=>{
+        if(JSON.stringify(source)!==JSON.stringify(score)){
+          result.textContent='변경 내용을 저장한 다음 검토하세요.';return
+        }
+        reviewBox.textContent='분리 베이스 확인 중…'
+        try{
+          const data=await api(url+'/bass-review.json')
+          if(!actions.isConnected)return
+          if(data.revision!==project.revision)throw Error('저장본이 변경됐습니다. 다시 열어 주세요.')
+          const changes=data.changes
+          reviewBox.textContent='후보 '+changes.length+'개 · 소리를 듣고 반영할 항목만 선택하세요.'
+          if(!changes.length)return
+          const list=document.createElement('div'),checks=[]
+          list.style.cssText='max-height:18rem;overflow:auto'
+          for(const c of changes){
+            const row=document.createElement('div'),label=document.createElement('label')
+            const check=document.createElement('input'),n=notes[c.index]
+            check.type='checkbox';checks.push(check)
+            const action=c.kind==='split'?'연타 '+(c.cuts.length+1)+'개로 분리':
+              (c.kind==='mute'?'짧게 끊고 쉼표 정리':'짧은 공백 연결')+' · '+n.d+'칸 → '+c.duration+'칸'
+            label.append(check,position(n.t)+' · '+action)
+            row.append(label)
+            const player=$('stem-bass')
+            if(player)button(row,'구간 듣기',()=>audition(player,c.time,.36,.48))
+            list.append(row)
+          }
+          reviewBox.append(list)
+          button(reviewBox,'선택한 베이스 수정 적용',()=>{
+            const edits=changes.filter((_,i)=>checks[i].checked).sort((a,b)=>b.index-a.index)
+            if(!edits.length)return
+            change(()=>{
+              for(const c of edits){
+                if(c.kind==='split')splitBass(c.index,c.cuts)
+                else notes[c.index].d=c.duration
+                index=c.index
+              }
+            })
+          })
+        }catch(e){reviewBox.textContent=e.message}
+      })
+      actions.append(reviewBox)
     }
     if(score.bassEngine==='performance' && event?.rawIndex!=null){
       const info=document.createElement('p')
@@ -101,12 +164,12 @@ function edit(project,url,source){
       player.currentTime=Math.max(0,(score.offset||0)+shift+tick*60/(beat*score.bpm))
       player.play()
     }
-    function audition(player,seconds){
+    function audition(player,seconds,lead=.09,tail=.45){
       auditionEvents?.abort()
       const controller=auditionEvents=new AbortController()
       for(const a of document.querySelectorAll('audio'))a.pause()
-      const stop=()=>{if(player.currentTime>=seconds+.45)player.pause()}
-      player.currentTime=Math.max(0,seconds-.09)
+      const stop=()=>{if(player.currentTime>=seconds+tail)player.pause()}
+      player.currentTime=Math.max(0,seconds-lead)
       player.addEventListener('timeupdate',stop,{signal:controller.signal})
       player.addEventListener('pause',()=>{if(player.paused)controller.abort()},{signal:controller.signal})
       player.play().catch(e=>{if(e.name!=='AbortError')$('notice').textContent=e.message})
