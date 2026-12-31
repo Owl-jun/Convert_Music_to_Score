@@ -2,8 +2,11 @@ function edit(project,url,source){
   const panel=$('editor')
   let score=structuredClone(source),part=0,index=0,chord=0
   const beat=source.divisions||4
+  const references=new Map()
+  let review=null,auditionEvents=null
   const undo=[],redo=[]
   function change(fn){
+    references.clear();review=null
     undo.push(structuredClone(score));redo.length=0
     fn();draw()
   }
@@ -66,14 +69,94 @@ function edit(project,url,source){
       actions.append(info)
     }
     function listen(player,tick){
+      auditionEvents?.abort()
       for(const a of document.querySelectorAll('audio'))a.pause()
       player.currentTime=(score.offset||0)+tick*60/(beat*score.bpm)
       player.play()
+    }
+    function audition(player,seconds){
+      auditionEvents?.abort()
+      const controller=auditionEvents=new AbortController()
+      for(const a of document.querySelectorAll('audio'))a.pause()
+      const stop=()=>{if(player.currentTime>=seconds+.45)player.pause()}
+      player.currentTime=Math.max(0,seconds-.09)
+      player.addEventListener('timeupdate',stop,{signal:controller.signal})
+      player.addEventListener('pause',()=>{if(player.paused)controller.abort()},{signal:controller.signal})
+      player.play().catch(e=>{if(e.name!=='AbortError')$('notice').textContent=e.message})
     }
     if(notes.length&&['drums','guitar','bass','keysBP','keysMT'].includes(score.mode)){
       const stem=$('stem-'+score.mode)
       if(stem)button(actions,'분리음 듣기',()=>listen(stem,notes[index].t))
       button(actions,'원음 비교',()=>listen($('mix'),notes[index].t))
+    }
+    if(score.mode==='drums'&&score.separated&&notes.length){
+      const box=document.createElement('fieldset')
+      box.style.minWidth='0'
+      box.innerHTML='<legend>킥·탐 교정 실험</legend><p>기준을 지정하지 않으면 다른 3마디 이상에서 같은 박에 반복된 킥과 탐을 비교합니다. 직접 확인한 타격을 기준으로 지정하면 그 음색만 비교합니다.</p>'
+      actions.append(box)
+      const low=[event.p,...(event.extra||[])].filter(p=>[35,36,41,43,45].includes(p))
+      if(low.length===1&&[36,41,45].includes(low[0])){
+        for(const p of [36,41,45])button(box,'이 음을 '+pitch(p)+' 기준으로',()=>{
+          if(!references.has(index)&&references.size>=12)return alert('기준은 최대 12개입니다.')
+          references.set(index,p);review=null;draw()
+        })
+      }
+      for(const [i,p] of references)button(box,position(notes[i].t)+' '+pitch(p)+' 기준 해제',()=>{
+        references.delete(i);review=null;draw()
+      })
+      const status=document.createElement('p')
+      button(box,'교정 후보 찾기',async()=>{
+        if(box.dataset.busy)return
+        box.dataset.busy='1';status.textContent='분리 드럼 음색 비교 중…'
+        try{
+          const result=await api(url+'/drum-review','POST',{revision:project.revision,score,
+            references:Array.from(references,([index,pitch])=>({index,pitch}))})
+          if(!box.isConnected)return
+          review=result.changes
+          draw()
+        }catch(e){status.textContent=e.message}
+        finally{delete box.dataset.busy}
+      })
+      box.append(status)
+      if(review){
+        status.textContent='교정 후보 '+review.length+'개 · 유사도는 정답 확률이 아닙니다. 적용 후 저장하세요.'
+        if(review.length){
+          const list=document.createElement('div')
+          list.style.cssText='max-height:17rem;overflow:auto'
+          const checks=[]
+          for(const c of review){
+            const row=document.createElement('div'),label=document.createElement('label')
+            const check=document.createElement('input')
+            check.type='checkbox';checks.push(check)
+            label.append(check,position(notes[c.index].t)+' '+pitch(c.before)+' → '+pitch(c.after)+
+              (c.reason==='reference'?' · 직접 지정':' · 유사도 '+c.similarity+' · 일치 '+c.support+'개'))
+            row.append(label)
+            const stem=$('stem-drums')
+            if(stem){
+              button(row,'타격 듣기',()=>audition(stem,c.time))
+              if(c.reference!=null)button(row,'기준 듣기',()=>audition(stem,c.referenceTime))
+            }
+            list.append(row)
+          }
+          box.append(list)
+          button(box,'전체 선택·해제',()=>{
+            const all=checks.every(c=>c.checked)
+            checks.forEach(c=>c.checked=!all)
+          })
+          button(box,'선택 적용',()=>{
+            const selected=review.filter((_,i)=>checks[i].checked)
+            if(!selected.length)return
+            change(()=>{
+              for(const c of selected){
+                const n=notes[c.index]
+                const sounds=[n.p,...(n.extra||[])].map(p=>p===c.before?c.after:p).sort((a,b)=>a-b)
+                n.p=sounds[0];n.extra=sounds.slice(1)
+              }
+              index=selected[0].index
+            })
+          })
+        }
+      }
     }
     if(score.mode==='lead'&&notes.length){
       const note=notes[index]
@@ -117,7 +200,7 @@ function edit(project,url,source){
     button(actions,'쉼표 추가',()=>add(null))
     button(actions,'이벤트 삭제',()=>notes.length&&change(()=>notes.splice(index,1)))
     for(const [label,from,to] of [['실행 취소',undo,redo],['다시 실행',redo,undo]]){
-      button(panel,label,()=>{if(from.length){to.push(score);score=from.pop();draw()}})
+      button(panel,label,()=>{if(from.length){references.clear();review=null;to.push(score);score=from.pop();draw()}})
     }
     button(panel,'저장',async()=>{
       try{

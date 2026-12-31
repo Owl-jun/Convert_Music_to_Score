@@ -307,6 +307,39 @@ def validate(s):
                     number(pitch,21,108)
                     if mode=='drums': check(pitch in sheets.KIT)
 
+@app.post('/projects/<uuid:uid>/drum-review')
+def drum_review(uid):
+    from backend.drum_review import suggest, LOW
+    d=root/str(uid)
+    q=request.get_json()
+    if not isinstance(q,dict): abort(400)
+    with lock:
+        s=read(d)
+        original=s.get('variants',{}).get('drums',{})
+        if not original.get('separated') or not (d/'drums.wav').is_file(): abort(404)
+        if d.name in active or q.get('revision')!=s['revision']: abort(409)
+        score=q.get('score')
+        if not isinstance(score,dict) or score.get('mode')!='drums': abort(400)
+        if any(score.get(k,v)!=original.get(k,v) for k,v in [('divisions',4),('offset',0),('bpm',0),('meter',0)]):
+            return {'error':'박자나 템포 변경을 먼저 저장해 주세요.'},400
+        refs=q.get('references',[])
+        if not isinstance(refs,list) or len(refs)>12: abort(400)
+        anchors={}
+        for ref in refs:
+            if (not isinstance(ref,dict) or type(ref.get('index'))!=int or
+                type(ref.get('pitch'))!=int or ref['pitch'] not in LOW): abort(400)
+            anchors[ref['index']]=ref['pitch']
+        try:
+            validate(score)
+            notation.musicxml(score)
+        except (ValueError,TypeError,KeyError,AttributeError):
+            abort(400)
+        x=stems.read_wave(d/'drums.wav')
+    try:
+        return dict(changes=suggest(x,score,anchors))
+    except ValueError:
+        return {'error':'기준 타격의 저역 신호가 약하거나 동시타격입니다. 다른 음을 선택해 주세요.'},400
+
 @app.get('/projects/<uuid:uid>/<name>')
 def asset(uid,name):
     d=root/str(uid)
