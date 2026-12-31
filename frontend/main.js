@@ -187,6 +187,7 @@ async function openProject(id){
   const modes={lead:['멜로디 + 코드','보컬 음역의 주선율 후보와 장·단3화음'],piano:['피아노','양손 편곡 · 실제 건반 연주 미채보'],drums:['드럼','자동 추정 · 킥 36, 스네어 38, 하이햇 42 · 플로어 탐 41, 로우 탐 45, 미들 탐 47, 하이 탐 50, 크래시 49, 라이드 51 · 검토 필요'],bass:['베이스','저역 단음 추정 · 실제 소리는 한 옥타브 아래'],guitar:['기타','통합 기타 후보 · 실제 소리는 한 옥타브 아래'],original:['원본 대역','대역별 검출 결과']}
   function show(mode){
     $('description').textContent=modes[mode].join(' · ')
+    if(mode==='drums'&&p.variants.drums.separated)$('description').append(' · 열린 햇 46, 크래시 49, 라이드 51은 드럼 교정에서 심벌 후보 찾기로 검토하세요.')
     if(mode==='bass'){
       const desc=$('description')
       if(p.variants.bass.bassEngine==='performance'){

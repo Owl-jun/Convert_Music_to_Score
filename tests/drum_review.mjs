@@ -10,11 +10,17 @@ from werkzeug.serving import make_server
 x,s=fixture()
 from backend.drum_review import apply_to_new_score
 apply_to_new_score(x,s)
+from test_cymbals import sample
+for i,p in enumerate((46,49,51)):
+    y=sample(16000,1,p)
+    x[32000*i:32000*i+len(y)]+=y
+s['parts'][0]['notes'][1]['extra']=[]
 app.root=app.root.parent/('review-browser-'+str(uuid.uuid4()))
 d=app.root/str(uuid.uuid4())
 d.mkdir(parents=True)
 for name in ('mix','drums','0','1'): app.audio.save(d/(name+'.wav'),x)
 (d/'separation.txt').touch()
+(d/'cymbals-v1.json').write_text('[{"start":0.25,"pitch":46},{"start":2.25,"pitch":51}]')
 lead=dict(s,mode='lead',parts=[dict(name='Lead',visible=True,notes=[])])
 app.write(d,dict(title='Review',revision=1,status='ready',detectedBpm=120,score=lead,variants=dict(lead=lead,drums=s)))
 server=make_server('127.0.0.1',0,app.app,threaded=True)
@@ -34,6 +40,18 @@ try{
   await page.goto('http://127.0.0.1:'+port)
   await click('Review')
   await click('드럼')
+  await click('심벌 AI 대조')
+  await page.getByText(/AI 일치/).waitFor()
+  await page.getByText(/AI 불일치/).waitFor()
+  await click('심벌 후보 찾기')
+  await page.getByText(/16 kHz 분리음 · 심벌 후보 3개/).waitFor()
+  await click('전체 선택·해제')
+  await click('선택 적용')
+  for(const [i,p] of ['46','49','51'].entries()){
+    await page.locator('#events').selectOption(String(i))
+    assert.equal(await page.locator('#p').inputValue(),'36')
+    assert.equal(await page.locator('#extra').inputValue(),p)
+  }
   await click('자동 교정 1개 검토·복원')
   await click('전체 선택·해제')
   await click('선택한 타격 복원')
@@ -58,6 +76,7 @@ try{
   await page.reload()
   await click('Review')
   await click('드럼')
+  assert.equal(await page.locator('#extra').inputValue(),'46')
   await page.locator('#events').selectOption('3')
   assert.equal(await pitch(),'36')
   assert.equal(await page.locator('#extra').inputValue(),'42')

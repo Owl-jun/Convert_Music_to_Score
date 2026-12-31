@@ -307,6 +307,29 @@ def validate(s):
                     number(pitch,21,108)
                     if mode=='drums': check(pitch in sheets.KIT)
 
+cymbal_jobs=set()
+
+def cache_cymbals(d):
+    from backend import cymbals
+    try:
+        hits=cymbals.infer(stems.read_wave(d/'mix.wav'))
+        tmp=d/'cymbals-v1.tmp'
+        tmp.write_text(json.dumps(hits,allow_nan=False))
+        tmp.replace(d/'cymbals-v1.json')
+    except Exception:
+        app.logger.exception('Local cymbal inference failed')
+    finally:
+        with lock:
+            cymbal_jobs.discard(d.name)
+            active.discard(d.name)
+
+@app.get('/projects/<uuid:uid>/cymbal-status')
+def cymbal_status(uid):
+    d=root/str(uid)
+    with lock:
+        read(d)
+        return dict(working=d.name in cymbal_jobs,ready=(d/'cymbals-v1.json').is_file())
+
 @app.post('/projects/<uuid:uid>/drum-review')
 def drum_review(uid):
     from backend.drum_review import suggest, LOW
@@ -317,6 +340,8 @@ def drum_review(uid):
         s=read(d)
         original=s.get('variants',{}).get('drums',{})
         if not original.get('separated') or not (d/'drums.wav').is_file(): abort(404)
+        compare=q.get('kind')=='cymbalAI'
+        if compare and d.name in cymbal_jobs: return dict(working=True),202
         if d.name in active or q.get('revision')!=s['revision']: abort(409)
         score=q.get('score')
         if not isinstance(score,dict) or score.get('mode')!='drums': abort(400)
@@ -334,7 +359,25 @@ def drum_review(uid):
             notation.musicxml(score)
         except (ValueError,TypeError,KeyError,AttributeError):
             abort(400)
-        x=stems.read_wave(d/'drums.wav')
+        cache=d/'cymbals-v1.json'
+        if compare and not cache.is_file():
+            if not all((Path('data/revision3/ymt')/f).is_file() for f in
+                       ('encoder.onnx','decoder_step.onnx','ort_infer.py','vocab.json')):
+                return {'error':'로컬 YourMT3+ 모델이 없습니다. 심벌 후보 찾기를 이용하세요.'},400
+            active.add(d.name)
+            cymbal_jobs.add(d.name)
+            pool.submit(cache_cymbals,d)
+            return dict(working=True),202
+        if compare: model=json.loads(cache.read_bytes())
+        cymbal_mode=compare or q.get('kind')=='cymbals'
+        native=cymbal_mode and (d/'drums44.wav').is_file()
+        x=stems.read_wave(d/('drums44.wav' if native else 'drums.wav'))
+    if cymbal_mode:
+        from backend import cymbals
+        rate=44100 if native else 16000
+        changes=cymbals.suggest(x,rate,score)
+        if compare: changes=cymbals.compare(score,changes,model)
+        return dict(changes=changes,rate=rate)
     try:
         return dict(changes=suggest(x,score,anchors))
     except ValueError:

@@ -3,7 +3,7 @@ function edit(project,url,source){
   let score=structuredClone(source),part=0,index=0,chord=0
   const beat=source.divisions||4
   const references=new Map()
-  let review=null,auditionEvents=null
+  let review=null,auditionEvents=null,cymbalRate=null
   const undo=[],redo=[]
   function change(fn){
     references.clear();review=null
@@ -92,7 +92,7 @@ function edit(project,url,source){
     if(score.mode==='drums'&&score.separated&&notes.length){
       const box=document.createElement('fieldset')
       box.style.minWidth='0'
-      box.innerHTML='<legend>킥·탐 교정</legend><p>기준을 지정하지 않으면 다른 3마디 이상에서 같은 박에 반복된 킥과 탐을 비교합니다. 직접 확인한 타격을 기준으로 지정하면 그 음색만 비교합니다.</p>'
+      box.innerHTML='<legend>드럼 교정</legend><p>킥·탐은 다른 3마디 이상에서 같은 박에 반복된 킥 또는 직접 지정한 기준음과 비교합니다.</p>'
       actions.append(box)
       if(score.drumCorrection){
         const restore=[]
@@ -104,7 +104,7 @@ function edit(project,url,source){
             restore.push({...c,index:i,before:36,after:c.before,reason:'restore'})
           }
         })
-        if(restore.length)button(box,'자동 교정 '+restore.length+'개 검토·복원',()=>{review=restore;draw()})
+        if(restore.length)button(box,'자동 교정 '+restore.length+'개 검토·복원',()=>{cymbalRate=null;review=restore;draw()})
         else box.append('킥으로 자동 교정된 타격이 없습니다.')
       }
       const low=[event.p,...(event.extra||[])].filter(p=>[35,36,41,43,45].includes(p))
@@ -118,22 +118,40 @@ function edit(project,url,source){
         references.delete(i);review=null;draw()
       })
       const status=document.createElement('p')
-      button(box,'교정 후보 찾기',async()=>{
+      async function findCandidates(cymbals){
         if(box.dataset.busy)return
         box.dataset.busy='1';status.textContent='분리 드럼 음색 비교 중…'
         try{
-          const result=await api(url+'/drum-review','POST',{revision:project.revision,score,
-            references:Array.from(references,([index,pitch])=>({index,pitch}))})
+          const request={revision:project.revision,score,
+            kind:cymbals==='ai'?'cymbalAI':cymbals?'cymbals':'kick',references:cymbals?[]:Array.from(references,([index,pitch])=>({index,pitch}))}
+          let result=await api(url+'/drum-review','POST',request)
+          if(result.working){
+            status.textContent='로컬 AI 분석 중 · 수 분 걸릴 수 있습니다. 완료 후 저장할 수 있습니다.'
+            while(box.isConnected){
+              await new Promise(resolve=>setTimeout(resolve,2500))
+              if(!box.isConnected)return
+              const job=await api(url+'/cymbal-status')
+              if(job.working)continue
+              if(!job.ready)throw Error('AI 분석 실패 · 심벌 후보 찾기를 이용하세요.')
+              result=await api(url+'/drum-review','POST',request)
+              break
+            }
+          }
           if(!box.isConnected)return
-          review=result.changes
+          review=result.changes;cymbalRate=result.rate
           draw()
         }catch(e){status.textContent=e.message}
         finally{delete box.dataset.busy}
-      })
+      }
+      button(box,'교정 후보 찾기',()=>findCandidates(false))
+      box.insertAdjacentHTML('beforeend','<p>심벌 실험 · 기존 타격 위치에서 열린 햇, 크래시, 라이드를 찾습니다. 분리음을 듣고 적용할 항목을 선택하세요.</p>')
+      button(box,'심벌 후보 찾기',()=>findCandidates(true))
+      button(box,'심벌 AI 대조',()=>findCandidates('ai'))
       box.append(status)
       if(review){
         const restoring=review[0]?.reason==='restore'
         status.textContent=(restoring?'원래 탐으로 복원할 타격을 선택하세요.':'교정 후보 '+review.length+'개')+' · 유사도는 정답 확률이 아닙니다. 적용 후 저장하세요.'
+        if(cymbalRate)status.textContent=(cymbalRate/1000)+' kHz 분리음 · 심벌 후보 '+review.length+'개 · 선택 적용 후 저장하세요.'
         if(review.length){
           const list=document.createElement('div')
           list.style.cssText='max-height:17rem;overflow:auto'
@@ -142,9 +160,20 @@ function edit(project,url,source){
             const row=document.createElement('div'),label=document.createElement('label')
             const check=document.createElement('input')
             check.type='checkbox';checks.push(check)
-            label.append(check,position(notes[c.index].t)+' '+pitch(c.before)+' → '+pitch(c.after)+
+            if(cymbalRate){
+              const reason={ring:'지속되는 금속성 공진',wash:'넓은 대역의 긴 잔향',decay:'고역 지속 후 감쇠',model:'AI 단독'}
+              const evidence={both:' · AI 일치',sound:' · 음향 단독',conflict:' · AI 불일치 '+(c.alternatives||[]).map(pitch).join('/')}
+              label.append(check,position(notes[c.index].t)+' '+(c.before==null?'동시타 추가 · ':pitch(c.before)+' → ')+pitch(c.after)+' · '+reason[c.reason]+(evidence[c.source]||''))
+            }else label.append(check,position(notes[c.index].t)+' '+pitch(c.before)+' → '+pitch(c.after)+
               (c.reason==='reference'?' · 직접 지정':' · 유사도 '+c.similarity+' · 일치 '+c.support+'개'))
             row.append(label)
+            if(c.source==='conflict'){
+              const choose=document.createElement('select')
+              choose.setAttribute('aria-label',position(notes[c.index].t)+' 적용할 심벌')
+              for(const p of new Set([c.after,...c.alternatives]))if(p!==c.before)choose.add(new Option(pitch(p),p))
+              choose.onchange=()=>{c.after=+choose.value;check.checked=true}
+              row.append(choose)
+            }
             const stem=$('stem-drums')
             if(stem){
               button(row,'타격 듣기',()=>audition(stem,c.time))
@@ -153,7 +182,7 @@ function edit(project,url,source){
             list.append(row)
           }
           box.append(list)
-          button(box,'전체 선택·해제',()=>{
+          if(!review.some(c=>c.source))button(box,'전체 선택·해제',()=>{
             const all=checks.every(c=>c.checked)
             checks.forEach(c=>c.checked=!all)
           })
@@ -163,9 +192,11 @@ function edit(project,url,source){
             change(()=>{
               for(const c of selected){
                 const n=notes[c.index]
-                const sounds=[n.p,...(n.extra||[])].map(p=>p===c.before?c.after:p).sort((a,b)=>a-b)
+                const sounds=[n.p,...(n.extra||[])].map(p=>p===c.before?c.after:p)
+                if(c.before==null)sounds.push(c.after)
+                sounds.sort((a,b)=>a-b)
                 n.p=sounds[0];n.extra=sounds.slice(1)
-                delete n.autoKick
+                if(!cymbalRate)delete n.autoKick
               }
               index=selected[0].index
             })
